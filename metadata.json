@@ -1,0 +1,6 @@
+{
+  "name": "Nilo",
+  "description": "Plataforma brasileira de gestão financeira pessoal, análise fundamentalista, priorização inteligente de aportes e educação patrimonial.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,343 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { INITIAL_STATE } from '../src/data/initialState.ts';
+import type { Asset, PortfolioTransaction, ValuationSettings } from '../src/types/nilo.ts';
+import {
+  calcROIC,
+  calcROE,
+  calcPassiveIncomeCapital,
+  calcFinancialIndependence,
+  computePortfolioSummary,
+  computeMonthlyCashflow,
+  evaluateAssetValuation,
+  scoreAssetsForAporte,
+  validatePortfolioSellTransactions,
+  validateBackupState,
+} from '../src/utils/finance.ts';
+
+function assertApprox(actual: number, expected: number, tolerance = 1e-4, label = 'Valor') {
+  assert.ok(
+    Number.isFinite(actual),
+    `${label}: esperado número finito (~${expected}), recebido ${actual}`
+  );
+  assert.ok(
+    Math.abs(actual - expected) <= tolerance,
+    `${label}: esperado ${expected} ± ${tolerance}, recebido ${actual}`
+  );
+}
+
+function getSeedAsset(ticker: string): Asset {
+  const found = INITIAL_STATE.assets.find((a) => a.ticker === ticker);
+  assert.ok(found, `Ativo ${ticker} deve existir em INITIAL_STATE.assets`);
+  return found;
+}
+
+const ITSA4 = getSeedAsset('ITSA4');
+const WEGE3 = getSeedAsset('WEGE3');
+const BBAS3 = getSeedAsset('BBAS3');
+
+const DEFAULT_VALUATION: ValuationSettings = {
+  bazinMinYieldPct: 6.0,
+  safetyMarginPct: 20.0,
+  dcfDiscountRatePct: 12.0,
+  dcfGrowthRatePct: 3.0,
+};
+
+describe('1. Preço Médio Ponderado (ITSA4 e WEGE3)', () => {
+  it('calcula preço médio ponderado com múltiplos aportes e custos operacionais', () => {
+    // ITSA4:
+    // Lote 1: 100 * 10,00 + 5,00 taxas = R$ 1.005,00
+    // Lote 2: 200 * 11,50 + 5,00 taxas = R$ 2.305,00
+    // Total = 300 ações | Custo = R$ 3.310,00 | PM = 3310 / 300 = R$ 11,033333...
+    // WEGE3:
+    // Lote 1: 50 * 40,00 + 10,00 taxas = R$ 2.010,00
+    // Lote 2: 50 * 48,00 + 10,00 taxas = R$ 2.410,00
+    // Total = 100 ações | Custo = R$ 4.420,00 | PM = 4420 / 100 = R$ 44,20
+    const txs: PortfolioTransaction[] = [
+      { id: 't1', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10.0, costs: 5.0, date: '2026-01-10' },
+      { id: 't2', ticker: 'ITSA4', type: 'compra', quantity: 200, unitPrice: 11.5, costs: 5.0, date: '2026-02-15' },
+      { id: 't3', ticker: 'WEGE3', type: 'compra', quantity: 50, unitPrice: 40.0, costs: 10.0, date: '2026-01-20' },
+      { id: 't4', ticker: 'WEGE3', type: 'compra', quantity: 50, unitPrice: 48.0, costs: 10.0, date: '2026-03-05' },
+    ];
+
+    const summary = computePortfolioSummary([ITSA4, WEGE3], txs, [], '2026-03');
+    const posItsa = summary.positions.find((p) => p.ticker === 'ITSA4');
+    const posWege = summary.positions.find((p) => p.ticker === 'WEGE3');
+
+    assert.ok(posItsa && posWege);
+    assert.equal(posItsa.quantity, 300);
+    assertApprox(posItsa.totalInvested, 3310, 1e-6, 'Custo total ITSA4');
+    assertApprox(posItsa.avgPrice, 3310 / 300, 1e-6, 'Preço médio ITSA4');
+
+    assert.equal(posWege.quantity, 100);
+    assertApprox(posWege.totalInvested, 4420, 1e-6, 'Custo total WEGE3');
+    assertApprox(posWege.avgPrice, 44.2, 1e-6, 'Preço médio WEGE3');
+  });
+
+  it('mantém o preço médio inalterado em venda parcial e calcula lucro realizado líquido', () => {
+    // WEGE3: 100 ações a PM R$ 44,20 -> venda parcial de 40 ações a R$ 55,00 (custos R$ 6,00)
+    // Restam 60 ações a PM R$ 44,20 (custo restante = 60 * 44,20 = R$ 2.652,00)
+    // Lucro realizado = (40 * 55,00 - 6,00) - (40 * 44,20) = 2194 - 1768 = R$ 426,00
+    const txs: PortfolioTransaction[] = [
+      { id: 'w1', ticker: 'WEGE3', type: 'compra', quantity: 50, unitPrice: 40.0, costs: 10.0, date: '2026-01-20' },
+      { id: 'w2', ticker: 'WEGE3', type: 'compra', quantity: 50, unitPrice: 48.0, costs: 10.0, date: '2026-03-05' },
+      { id: 'w3', ticker: 'WEGE3', type: 'venda', quantity: 40, unitPrice: 55.0, costs: 6.0, date: '2026-04-10' },
+    ];
+
+    const summary = computePortfolioSummary([WEGE3], txs, [], '2026-04');
+    assert.equal(summary.positions.length, 1);
+
+    const pos = summary.positions[0];
+    assert.equal(pos.quantity, 60);
+    assertApprox(pos.avgPrice, 44.2, 1e-6, 'PM WEGE3 após venda parcial');
+    assertApprox(pos.totalInvested, 2652, 1e-6, 'Custo remanescente WEGE3');
+    assertApprox(summary.realizedProfitLoss, 426, 1e-6, 'Lucro realizado WEGE3');
+  });
+
+  it('processa compra antes de venda na mesma data e zera posição encerrada', () => {
+    const txs: PortfolioTransaction[] = [
+      // Ordem propositalmente invertida no array para testar ordenação por data + desempate compra->venda
+      { id: 's1', ticker: 'ITSA4', type: 'venda', quantity: 100, unitPrice: 12.0, costs: 0, date: '2026-05-15' },
+      { id: 'c1', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10.0, costs: 0, date: '2026-05-15' },
+    ];
+
+    const summary = computePortfolioSummary([ITSA4], txs, [], '2026-05');
+    assert.equal(summary.positions.length, 0, 'Posição totalmente vendida não deve permanecer aberta');
+    assertApprox(summary.realizedProfitLoss, 200, 1e-6, 'Lucro realizado day-trade/mesma data ITSA4');
+  });
+});
+
+describe('2. Patrimônio Total, Rentabilidade e Alocação (ITSA4, WEGE3 e Carteira Inicial)', () => {
+  it('calcula patrimônio total, lucro não realizado e alocação exatos para ITSA4 + WEGE3', () => {
+    // Usando preços oficiais do catálogo:
+    // ITSA4: 300 un. * R$ 11,57 = R$ 3.471,00 | Custo R$ 3.310,00 -> Lucro +R$ 161,00
+    // WEGE3:  60 un. * R$ 51,80 = R$ 3.108,00 | Custo R$ 2.652,00 -> Lucro +R$ 456,00
+    // Patrimônio Total = R$ 6.579,00 | Custo Total = R$ 5.962,00 | Lucro Total = +R$ 617,00
+    const txs: PortfolioTransaction[] = [
+      { id: 'i1', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10.0, costs: 5.0, date: '2026-01-10' },
+      { id: 'i2', ticker: 'ITSA4', type: 'compra', quantity: 200, unitPrice: 11.5, costs: 5.0, date: '2026-02-15' },
+      { id: 'w1', ticker: 'WEGE3', type: 'compra', quantity: 50, unitPrice: 40.0, costs: 10.0, date: '2026-01-20' },
+      { id: 'w2', ticker: 'WEGE3', type: 'compra', quantity: 50, unitPrice: 48.0, costs: 10.0, date: '2026-03-05' },
+      { id: 'w3', ticker: 'WEGE3', type: 'venda', quantity: 40, unitPrice: 55.0, costs: 6.0, date: '2026-04-10' },
+    ];
+
+    const summary = computePortfolioSummary([ITSA4, WEGE3], txs, [
+      { id: 'd1', ticker: 'ITSA4', amount: 120, date: '2026-04-02', kind: 'JCP' },
+      { id: 'd2', ticker: 'WEGE3', amount: 45, date: '2026-04-20', kind: 'Dividendo' },
+    ], '2026-04');
+
+    const expectedItsaVal = 300 * ITSA4.price; // 3471.00
+    const expectedWegeVal = 60 * WEGE3.price;  // 3108.00
+    const expectedTotalMarket = expectedItsaVal + expectedWegeVal; // 6579.00
+    const expectedTotalCost = 3310 + 2652; // 5962.00
+    const expectedProfit = expectedTotalMarket - expectedTotalCost; // 617.00
+    const expectedReturnPct = (expectedProfit / expectedTotalCost) * 100;
+
+    assertApprox(summary.totalMarketValue, expectedTotalMarket, 1e-4, 'Patrimônio Total (ITSA4 + WEGE3)');
+    assertApprox(summary.totalInvested, expectedTotalCost, 1e-4, 'Capital Investido Total');
+    assertApprox(summary.totalProfitLoss, expectedProfit, 1e-4, 'Lucro Não Realizado Total');
+    assertApprox(summary.totalReturnPct, expectedReturnPct, 1e-4, 'Rentabilidade Percentual Total');
+    assertApprox(summary.realizedProfitLoss, 426, 1e-4, 'Lucro Realizado');
+    assertApprox(summary.totalDividends, 165, 1e-6, 'Total de Proventos');
+
+    const posItsa = summary.positions.find((p) => p.ticker === 'ITSA4')!;
+    const posWege = summary.positions.find((p) => p.ticker === 'WEGE3')!;
+    assertApprox(posItsa.allocationPct, (expectedItsaVal / expectedTotalMarket) * 100, 1e-4, '% ITSA4');
+    assertApprox(posWege.allocationPct, (expectedWegeVal / expectedTotalMarket) * 100, 1e-4, '% WEGE3');
+    assertApprox(posItsa.allocationPct + posWege.allocationPct, 100, 1e-4, 'Soma das alocações = 100%');
+    assert.equal(summary.allocationByClass[0].label, 'Ações');
+    assertApprox(summary.allocationByClass[0].pct, 100, 1e-4);
+  });
+
+  it('valida o patrimônio total e proventos da carteira padrão INITIAL_STATE', () => {
+    const summary = computePortfolioSummary(
+      INITIAL_STATE.assets,
+      INITIAL_STATE.portfolioTransactions,
+      INITIAL_STATE.dividends
+    );
+
+    const expectedInvested =
+      310 * 10.25 + 80 * 25.9 + 320 * 7.8 + 10 * 154.0 + 5 * 118.4; // 10.223,50
+    const expectedMarket = INITIAL_STATE.portfolioTransactions.reduce((acc, tx) => {
+      const asset = getSeedAsset(tx.ticker);
+      return acc + tx.quantity * asset.price;
+    }, 0);
+
+    assertApprox(summary.totalInvested, expectedInvested, 1e-4, 'Custo total INITIAL_STATE');
+    assertApprox(summary.totalMarketValue, expectedMarket, 1e-4, 'Patrimônio total INITIAL_STATE');
+    assertApprox(summary.totalDividends, 142.6 + 22.4 + 11.0 + 136.4, 1e-4, 'Proventos INITIAL_STATE');
+
+    const sumClassPct = summary.allocationByClass.reduce((acc, c) => acc + c.pct, 0);
+    assertApprox(sumClassPct, 100, 1e-4, 'Soma da alocação por classe = 100%');
+  });
+});
+
+describe('3. ROE, ROIC e Pontuação Fundamentalista (ITSA4 e WEGE3)', () => {
+  it('calcula ROE e ROIC teóricos corretamente e rejeita bases nulas/negativas', () => {
+    // WEGE3 referência teórica:
+    // Lucro Líquido = R$ 6.000 mi, PL = R$ 18.518,52 mi -> ROE ≈ 32,40%
+    const wegeRoe = calcROE(6000, 18518.5185);
+    assert.ok(wegeRoe !== null);
+    assertApprox(wegeRoe, WEGE3.roe!, 0.01, 'ROE teórico WEGE3');
+
+    // NOPAT = R$ 5.450 mi, Capital Investido = R$ 18.474,58 mi -> ROIC ≈ 29,50%
+    const wegeRoic = calcROIC(5450, 18474.5763);
+    assert.ok(wegeRoic !== null);
+    assertApprox(wegeRoic, WEGE3.roic!, 0.01, 'ROIC teórico WEGE3');
+
+    // ITSA4 via LPA / VPA: 1.46 / 8.32 = 17,548% (consistente com faixa de 17,2% no catálogo)
+    const itsaRoeFromPerShare = calcROE(ITSA4.lpa!, ITSA4.vpa!);
+    assert.ok(itsaRoeFromPerShare !== null);
+    assertApprox(itsaRoeFromPerShare, (1.46 / 8.32) * 100, 1e-4, 'ROE por LPA/VPA ITSA4');
+
+    // Casos extremos inválidos
+    assert.equal(calcROE(500, 0), null, 'PL = 0 não permite calcular ROE');
+    assert.equal(calcROE(500, -100), null, 'PL negativo invalida ROE');
+    assert.equal(calcROIC(500, 0), null, 'Capital investido = 0 invalida ROIC');
+    assert.equal(calcROIC(Number.NaN, 1000), null, 'NOPAT NaN invalida ROIC');
+  });
+
+  it('valida pontuação de Qualidade (ROE/ROIC/Basileia) e Valuation de WEGE3 vs ITSA4 no motor Nilo', () => {
+    const result = scoreAssetsForAporte(
+      [ITSA4, WEGE3, BBAS3],
+      [],
+      [],
+      INITIAL_STATE.prioritizationWeights,
+      DEFAULT_VALUATION,
+      2000,
+      8
+    );
+
+    assert.equal(result.reserveAlert, null, 'Reserva de 8 meses não deve disparar alerta');
+
+    const wegeCandidate = result.candidates.find((c) => c.asset.ticker === 'WEGE3')!;
+    const itsaCandidate = result.candidates.find((c) => c.asset.ticker === 'ITSA4')!;
+    const bbasCandidate = result.candidates.find((c) => c.asset.ticker === 'BBAS3')!;
+
+    assert.ok(wegeCandidate && itsaCandidate && bbasCandidate);
+
+    // WEGE3 (não financeira):
+    // roeScore = min(100, 32.4 * 4.2) = 100
+    // roicScore = min(100, 29.5 * 4.5) = 100
+    // marginScore = min(100, 16.9 * 3.5) = 59.15
+    // quality = round((100 + 100 + 59.15) / 3) = 86
+    assert.equal(wegeCandidate.breakdown.quality, 86, 'Quality score teórico WEGE3');
+
+    // ITSA4 (holding financeira: isBankOrInsurer = true -> substitui ROIC por Basileia):
+    // roeScore = min(100, 17.2 * 4.2) = 72.24
+    // basileiaScore = min(100, 15.8 * 5.5) = 86.9
+    // marginScore = min(100, 78.4 * 3.5) = 100
+    // quality = round((72.24 + 86.9 + 100) / 3) = 86
+    assert.equal(itsaCandidate.breakdown.quality, 86, 'Quality score teórico ITSA4');
+
+    // BBAS3 (banco comercial sem ROIC, usando Basileia 15.2%):
+    // roeScore = 19.6 * 4.2 = 82.32; basileiaScore = 15.2 * 5.5 = 83.6; marginScore = 21.5 * 3.5 = 75.25
+    // quality = round((82.32 + 83.6 + 75.25) / 3) = 80
+    assert.equal(bbasCandidate.breakdown.quality, 80, 'Quality score teórico BBAS3');
+
+    // Valuation de WEGE3 vs ITSA4
+    const wegeVal = evaluateAssetValuation(WEGE3, DEFAULT_VALUATION);
+    assertApprox(wegeVal.grahamPrice!, Math.sqrt(22.5 * 1.56 * 4.88), 1e-4, 'Graham WEGE3');
+    assertApprox(wegeVal.bazinCeilingPrice!, 0.72 / 0.06, 1e-4, 'Bazin WEGE3');
+    assert.equal(wegeVal.verdict, 'Aguardar', 'WEGE3 a R$ 51,80 supera preço justo conservador');
+
+    const itsaVal = evaluateAssetValuation(ITSA4, DEFAULT_VALUATION);
+    assert.equal(itsaVal.grahamPrice, null, 'Holding/Banco ITSA4 não aplica Graham');
+    assertApprox(itsaVal.bazinCeilingPrice!, 0.85 / 0.06, 1e-4, 'Bazin ITSA4');
+  });
+
+  it('penaliza empresa industrial com ROE e ROIC zerados/negativos em comparação à WEGE3', () => {
+    const weakWegeLike: Asset = {
+      ...WEGE3,
+      ticker: 'FRACA3',
+      name: 'Industrial Deteriorada S.A.',
+      roe: -4.5,
+      roic: 0,
+      netMargin: -2.0,
+      lpa: -0.5,
+      dy12m: 0,
+      sustainableDividendPerShare: 0,
+    };
+
+    const result = scoreAssetsForAporte(
+      [weakWegeLike, WEGE3],
+      [],
+      [],
+      INITIAL_STATE.prioritizationWeights,
+      DEFAULT_VALUATION,
+      1000,
+      8
+    );
+
+    assert.equal(result.candidates[0].asset.ticker, 'WEGE3');
+    assert.equal(result.candidates[1].breakdown.quality, 10, 'ROE<=0, ROIC=0 e Margem<=0 => qualidade mínima 10');
+    assert.ok(result.candidates[1].warnings.length >= 1, 'Deve emitir alerta de rentabilidade negativa/nula');
+  });
+});
+
+describe('4. Testes de Regressão (Venda Acima do Saldo, Taxa Zero, Competência do Holerite e Backup Inválido)', () => {
+  it('rejeita venda acima do saldo na data ou saldo insuficiente', () => {
+    const txsValid: PortfolioTransaction[] = [
+      { id: '1', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10, costs: 0, date: '2026-01-01' },
+      { id: '2', ticker: 'ITSA4', type: 'venda', quantity: 50, unitPrice: 12, costs: 0, date: '2026-01-02' },
+    ];
+    const resValid = validatePortfolioSellTransactions(txsValid);
+    assert.equal(resValid.valid, true, 'Venda parcial válida deve ser aceita');
+
+    const txsOverSell: PortfolioTransaction[] = [
+      { id: '1', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10, costs: 0, date: '2026-01-01' },
+      { id: '2', ticker: 'ITSA4', type: 'venda', quantity: 150, unitPrice: 12, costs: 0, date: '2026-01-02' },
+    ];
+    const resInvalid = validatePortfolioSellTransactions(txsOverSell);
+    assert.equal(resInvalid.valid, false, 'Venda acima do saldo deve ser rejeitada');
+  });
+
+  it('exige taxa positiva para meta positiva em renda passiva e independência financeira', () => {
+    const piZeroRate = calcPassiveIncomeCapital(2000, 0);
+    assert.equal(piZeroRate.reachable, false, 'Taxa zero não pode indicar meta atingida para renda positiva');
+    assert.equal(piZeroRate.neededCapital, Number.POSITIVE_INFINITY, 'Taxa zero exige capital infinito');
+
+    const fiZeroRate = calcFinancialIndependence(5000, 4, 100000, 500, 0);
+    assert.equal(fiZeroRate.reachable, false, 'Taxa real zero sem aportes suficientes não atinge FI');
+  });
+
+  it('calcula comprometimento salarial apenas na competência do holerite', () => {
+    const testState = {
+      ...INITIAL_STATE,
+      payslip: {
+        ...INITIAL_STATE.payslip,
+        netSalary: 5000,
+        benefits: 1000,
+        otherIncome: 0,
+        referenceMonth: '2026-05',
+      },
+      transactions: [
+        { id: 'e1', type: 'despesa' as const, category: 'Moradia' as const, amount: 2000, date: '2026-05-10', title: 'Aluguel', paid: true, recurring: false },
+      ],
+    };
+
+    const cashflowInCompetencia = computeMonthlyCashflow(testState, '2026-05');
+    assert.equal(cashflowInCompetencia.salaryExpected, 6000);
+    assert.equal(cashflowInCompetencia.salaryCommitmentPct > 0, true);
+
+    const cashflowOutside = computeMonthlyCashflow(testState, '2026-06');
+    assert.equal(cashflowOutside.salaryExpected, 0, 'Fora da competência, salário esperado deve ser 0');
+  });
+
+  it('rejeita backups estruturalmente inválidos ou malformados', () => {
+    const invalidBackup1 = null;
+    const res1 = validateBackupState(invalidBackup1);
+    assert.equal(res1.valid, false);
+
+    const invalidBackup2 = { assets: [], portfolioTransactions: 'not-an-array' };
+    const res2 = validateBackupState(invalidBackup2);
+    assert.equal(res2.valid, false, 'portfolioTransactions não array deve ser rejeitado');
+
+    const validBackup = {
+      ...INITIAL_STATE,
+    };
+    const resValid = validateBackupState(validBackup);
+    assert.equal(resValid.valid, true, 'Backup estruturado válido deve ser aceito');
+  });
+});
+

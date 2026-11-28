@@ -1,0 +1,13 @@
+{
+  "appId": "br.com.nilo.app",
+  "appName": "Nilo",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#03454F",
+    "allowMixedContent": false,
+    "captureInput": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
