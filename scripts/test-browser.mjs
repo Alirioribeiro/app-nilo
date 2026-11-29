@@ -62,7 +62,7 @@ try{
  // Deletion failure keeps auth and local state; the next successful request logs out.
  const blockDelete=async route=>route.request().method()==='DELETE'?route.fulfill({status:503,contentType:'application/json',body:'{}'}):route.continue();
  await page.route('**/api/me/state',blockDelete);
- await page.getByRole('button',{name:'Conta Google conectada',exact:true}).click();
+ await page.getByRole('button',{name:'Abrir menu da conta',exact:true}).click(); await page.getByRole('button',{name:'Conta Google & Nuvem',exact:true}).click();
  const deleteBtn=page.getByRole('button',{name:/Excluir meus dados/});const confirm=page.getByRole('button',{name:'Confirmar exclusão'});
  await deleteBtn.click();await confirm.click();await page.getByText('Exclusão não confirmada. Dados locais preservados.',{exact:false}).or(page.getByText('Exclusão não confirmada. Dados e sessão preservados.',{exact:true})).first().waitFor();assert.ok((await get(a.token)).state);
  await page.unroute('**/api/me/state',blockDelete);await deleteBtn.click();await confirm.click();
