@@ -73,21 +73,6 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/api\/community\/.*/i,
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'nilo-community-cache',
-                networkTimeoutSeconds: 4,
-                expiration: {
-                  maxEntries: 20,
-                  maxAgeSeconds: 60 * 60 * 24,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
               urlPattern: /\/assets\/.*/i,
               handler: 'CacheFirst',
               options: {

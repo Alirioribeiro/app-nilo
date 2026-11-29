@@ -6,13 +6,16 @@ import { fileURLToPath } from 'node:url';
 import {
   createCommunityPost,
   deleteUserAccountData,
-  getOrCreateUser,
   getUserStateByUid,
+  setPostLike,
   listCommunityPosts,
-  togglePostLike,
   upsertUserStateByUid,
 } from './src/db/users.ts';
 import { type AuthenticatedRequest, requireAuth } from './src/middleware/auth.ts';
+
+import { validateState } from './src/utils/stateValidation.ts';
+import { dailyVariation } from './src/utils/marketQuote.ts';
+import { getAdminAuth } from './src/lib/firebase-admin.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -109,14 +112,6 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
       }
 
       const price = Number(meta.regularMarketPrice.toFixed(2));
-      const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? price;
-      const rawPct =
-        typeof meta.regularMarketChangePercent === 'number'
-          ? meta.regularMarketChangePercent
-          : prevClose > 0
-          ? ((price - prevClose) / prevClose) * 100
-          : 0;
-
       const timestamps = result.timestamp ?? [];
       const closes = result.indicators?.quote?.[0]?.close ?? [];
       const pairs: { label: string; value: number }[] = [];
@@ -128,6 +123,7 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
           pairs.push({ label, value: Number(c.toFixed(2)) });
         }
       }
+      const rawPct = dailyVariation(price, meta, timestamps, closes);
       const recentHistory = pairs.slice(-6);
       if (recentHistory.length > 0) {
         recentHistory[recentHistory.length - 1] = { label: 'Atual', value: price };
@@ -139,7 +135,7 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
         price,
         dayChangePct: Number(rawPct.toFixed(2)),
         updatedAt: formatSaoPauloTimestamp(meta.regularMarketTime),
-        source: 'B3 Tempo Real',
+        source: 'B3 via Yahoo Finance (pode haver atraso)',
         historyPoints: recentHistory,
       };
 
@@ -157,6 +153,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '2mb' }));
+  app.use('/api/me', (_req,res,next)=>{res.set('Cache-Control','no-store');next();});
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'nilo' });
@@ -204,12 +201,12 @@ async function startServer() {
   app.get('/api/me/state', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
-      await getOrCreateUser(user.uid, user.email, user.name);
+      res.set("Cache-Control","no-store");
       const saved = await getUserStateByUid(user.uid);
       res.json({
         state: saved ? saved.stateJson : null,
-        stateVersion: saved ? saved.stateVersion : 1,
         updatedAt: saved ? saved.updatedAt : null,
+        version: saved?.version ?? 0,
       });
     } catch {
       res.status(500).json({ error: 'Não foi possível carregar os dados salvos.' });
@@ -219,35 +216,16 @@ async function startServer() {
   app.put('/api/me/state', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
-      const body = req.body as { state?: unknown; stateVersion?: unknown };
-      if (!body || !body.state || typeof body.state !== 'object' || Array.isArray(body.state)) {
+      const body = req.body as { state?: unknown; version?: number };
+      const state = validateState(body?.state);
+      if (!state || !Number.isSafeInteger(body?.version) || body.version! < 0) {
         res.status(400).json({ error: 'Estrutura de estado inválida.' });
         return;
       }
-      const clientVersion =
-        typeof body.stateVersion === 'number' && Number.isInteger(body.stateVersion)
-          ? body.stateVersion
-          : undefined;
-
-      const saved = await upsertUserStateByUid(
-        user.uid,
-        user.email,
-        user.name,
-        body.state,
-        clientVersion
-      );
-      res.json({ ok: true, stateVersion: saved.stateVersion, updatedAt: saved.updatedAt });
-    } catch (err: unknown) {
-      const statusCode = (err as { statusCode?: number }).statusCode;
-      if (statusCode === 409) {
-        const currentSaved = await getUserStateByUid(req.user!.uid);
-        res.status(409).json({
-          error: 'Conflito de versão de estado: a nuvem possui alterações mais recentes.',
-          serverVersion: currentSaved ? currentSaved.stateVersion : 1,
-          serverState: currentSaved ? currentSaved.stateJson : null,
-        });
-        return;
-      }
+      const saved = await upsertUserStateByUid(user.uid, user.email, user.name, state, body.version!);
+      if (!saved) { res.status(409).json({error: "Conflito de versão"}); return; }
+      res.json({ ok: true, updatedAt: saved.updatedAt, version: saved.version });
+    } catch {
       res.status(500).json({ error: 'Não foi possível sincronizar os dados.' });
     }
   });
@@ -262,22 +240,14 @@ async function startServer() {
     }
   });
 
-  app.get('/api/community/posts', async (req: AuthenticatedRequest, res) => {
+  app.get('/api/community/posts', async (req, res) => {
     try {
-      // If auth header / user is present, extract uid
+      res.set('Cache-Control','no-store');
       let uid: string | undefined;
-      const authHeader = req.headers.authorization;
-      if (authHeader && authHeader.startsWith('Bearer ')) {
-        const token = authHeader.split(' ')[1];
-        // simple verification or decoded if available via requireAuth or optional
-        // For public GET, we can also use optional auth middleware if desired, or check req.user if requireAuth was used.
-        // Here we can check if req.user was populated or decode token via admin if needed.
-        if (req.user?.uid) {
-          uid = req.user.uid;
-        }
+      if (req.headers.authorization?.startsWith('Bearer ')) {
+        try { uid = (await getAdminAuth().verifyIdToken(req.headers.authorization.slice(7))).uid; } catch { res.status(401).json({error:'Sessão inválida'}); return; }
       }
-
-      const rows = await listCommunityPosts(uid);
+      const rows = await listCommunityPosts(30, uid);
       res.json({
         posts: rows.map((r) => ({
           id: `db_${r.id}`,
@@ -289,7 +259,7 @@ async function startServer() {
           createdAt: new Date(r.createdAt).toLocaleDateString('pt-BR'),
           content: r.content,
           likes: r.likes,
-          userLiked: r.userLiked,
+          likedByMe: r.likedByMe,
           sharedAllocation: Array.isArray(r.sharedAllocationJson)
             ? r.sharedAllocationJson
             : undefined,
@@ -364,7 +334,6 @@ async function startServer() {
           createdAt: 'Agora',
           content: created.content,
           likes: created.likes,
-          userLiked: false,
           sharedAllocation: Array.isArray(created.sharedAllocationJson)
             ? created.sharedAllocationJson
             : undefined,
@@ -378,15 +347,20 @@ async function startServer() {
 
   app.post('/api/community/posts/:id/like', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
-      const user = req.user!;
       const rawId = String(req.params.id ?? '').replace(/^db_/, '');
       const postId = Number(rawId);
       if (!Number.isInteger(postId) || postId <= 0) {
         res.status(400).json({ error: 'Identificador inválido.' });
         return;
       }
-      const result = await togglePostLike(user.uid, user.email, user.name, postId);
-      res.json(result);
+      if (typeof req.body?.liked !== "boolean") { res.status(400).json({error:"Informe liked booleano"}); return; }
+      const user = req.user!;
+      const updated = await setPostLike(user.uid, user.email, user.name, postId, req.body.liked);
+      if (!updated) {
+        res.status(404).json({ error: 'Publicação não encontrada.' });
+        return;
+      }
+      res.json(updated);
     } catch {
       res.status(500).json({ error: 'Erro ao registrar curtida.' });
     }

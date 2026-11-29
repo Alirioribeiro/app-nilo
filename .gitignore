@@ -6,3 +6,14 @@ coverage/
 *.log
 .env*
 !.env.example
+
+dev-dist/
+.aistudio/
+*.pem
+*service-account*.json
+firebase-applet-config.json
+.firebase/
+firebase-debug.log
+*-debug.log
+playwright-report/
+test-results/

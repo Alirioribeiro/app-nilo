@@ -3,19 +3,17 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "engines": {
-    "node": ">=22.18.0"
-  },
   "scripts": {
     "dev": "tsx server.ts",
-    "start": "node server.ts",
+    "start": "node --experimental-strip-types --input-type=module -e \"process.env.NODE_ENV='production'; await import('./server.ts')\"",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx scripts/audit-finance.ts && tsx scripts/unit-tests-finance.ts",
-    "test:unit": "tsx scripts/unit-tests-finance.ts",
-    "db:push": "drizzle-kit push"
+    "test": "node --experimental-strip-types scripts/audit-finance.ts && node --experimental-strip-types scripts/unit-tests-finance.ts && node --experimental-strip-types scripts/regression.ts",
+    "test:unit": "node --experimental-strip-types scripts/unit-tests-finance.ts",
+    "db:push": "drizzle-kit push --config=src/db/drizzle.config.ts",
+    "test:db": "tsx scripts/test-db.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -47,5 +45,8 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "vite-plugin-pwa": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=22.18.0"
   }
 }
