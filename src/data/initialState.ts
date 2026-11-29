@@ -1,9 +1,9 @@
-import {
+import type {
   AcademyModule,
   ChallengeItem,
   NiloAppState,
   StoreItem,
-} from '../types/nilo';
+} from '../types/nilo.ts';
 
 const TODAY = new Date().toISOString().slice(0, 10);
 const CURRENT_MONTH = TODAY.slice(0, 7);

@@ -134,10 +134,10 @@ export const CalculatorsPanel: React.FC<{
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <NumberInput label="Renda mensal desejada (R$)" value={targetMonthlyIncome} onChange={setTargetMonthlyIncome} />
-              <NumberInput label="Dividend Yield estimado (% a.a.)" value={dyAnnualPct} onChange={setDyAnnualPct} step={0.5} min={0.5} />
+              <NumberInput label="Dividend Yield estimado (% a.a.)" value={dyAnnualPct} onChange={setDyAnnualPct} step={0.5} min={0} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <ResultCard label="Patrimônio necessário" value={formatBRL(neededCapital, hideValues)} highlight />
+              <ResultCard label="Patrimônio necessário" value={neededCapital===null ? "Informe uma taxa positiva" : formatBRL(neededCapital, hideValues)} highlight />
               <ResultCard
                 label="Renda anual equivalente"
                 value={formatBRL(annualIncome, hideValues)}
@@ -156,7 +156,7 @@ export const CalculatorsPanel: React.FC<{
           monthlyAporte,
           realAnnualRate
         );
-        const timeText = !fire.reachable
+        const timeText = fire.neededCapital===null ? "Meta exige taxa positiva" : !fire.reachable
           ? fire.months >= 720
             ? 'Mais de 60 anos'
             : 'Meta não atingível com aporte/juros atuais'
@@ -166,12 +166,12 @@ export const CalculatorsPanel: React.FC<{
           <div className="space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <NumberInput label="Custo mensal alvo (R$)" value={targetMonthlyIncome} onChange={setTargetMonthlyIncome} />
-              <NumberInput label="Taxa de retirada segura (% a.a.)" value={swrPct} onChange={setSwrPct} step={0.5} min={1} />
+              <NumberInput label="Taxa de retirada segura (% a.a.)" value={swrPct} onChange={setSwrPct} step={0.5} min={0} />
               <NumberInput label="Patrimônio atual (R$)" value={initialCap} onChange={setInitialCap} />
               <NumberInput label="Aporte mensal (R$)" value={monthlyAporte} onChange={setMonthlyAporte} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <ResultCard label="Patrimônio de independência (real)" value={formatBRL(fire.neededCapital, hideValues)} highlight />
+              <ResultCard label="Patrimônio de independência (real)" value={fire.neededCapital===null ? "Informe uma taxa positiva" : formatBRL(fire.neededCapital, hideValues)} highlight />
               <ResultCard
                 label="Tempo estimado (a juros reais)"
                 value={timeText}

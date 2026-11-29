@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { signInWithPopup, signOut } from 'firebase/auth';
 import { DEFAULT_WIDGETS, INITIAL_STATE } from './data/initialState';
 import { auth, googleAuthProvider } from './lib/firebase';
 import {
@@ -21,7 +21,7 @@ import {
   Transaction,
   ValuationSettings,
 } from './types/nilo';
-import { computePortfolioSummary, getLevelInfo } from './utils/finance';
+import { computePortfolioSummary, getLevelInfo, validatePortfolioTransactions } from './utils/finance';
 import { BolsoSubTab, BolsoView } from './components/BolsoView';
 import { ConectaSubTab, ConectaView } from './components/ConectaView';
 import { BottomTabBar, DesktopTickerTape, TopHeader } from './components/HeaderAndNav';
@@ -30,66 +30,24 @@ import { InvestirSubTab, InvestirView } from './components/InvestirView';
 import { MenuSubView, MenuView } from './components/MenuView';
 import { AssistantModal, NotificationsDrawer } from './components/NotificationsAndAssistant';
 import { AuthScreen } from './components/AuthScreen';
+import { useAccountState } from './services/accountState';
+import { validateState, freshAccount } from './utils/stateValidation';
 import { OfflineBanner } from './components/PWAInstallButton';
 
-const STORAGE_KEY = 'nilo_app_state_v1';
-
-function mergeWidgets(saved?: DashboardWidgetConfig[]): DashboardWidgetConfig[] {
-  if (!Array.isArray(saved) || saved.length === 0) return DEFAULT_WIDGETS;
-  const savedIds = new Set(saved.map((w) => w.id));
-  const missing = DEFAULT_WIDGETS.filter((dw) => !savedIds.has(dw.id));
-  if (missing.length === 0) return saved;
-  const result = [...saved];
-  const idxAfterMetrics = result.findIndex((w) => w.id === 'indicadores_mes');
-  if (idxAfterMetrics >= 0) {
-    result.splice(idxAfterMetrics + 1, 0, ...missing);
-  } else {
-    result.unshift(...missing);
-  }
-  return result;
-}
-
-function hydrateState(parsed: Partial<NiloAppState>): NiloAppState {
-  return {
-    ...INITIAL_STATE,
-    ...parsed,
-    widgets: mergeWidgets(parsed.widgets),
-    profile: { ...INITIAL_STATE.profile, ...parsed.profile },
-    payslip: { ...INITIAL_STATE.payslip, ...parsed.payslip },
-    budget: { ...INITIAL_STATE.budget, ...parsed.budget },
-    valuationSettings: {
-      ...INITIAL_STATE.valuationSettings,
-      ...parsed.valuationSettings,
-    },
-    prioritizationWeights: {
-      ...INITIAL_STATE.prioritizationWeights,
-      ...parsed.prioritizationWeights,
-    },
-    gamification: { ...INITIAL_STATE.gamification, ...parsed.gamification },
-    avatar: { ...INITIAL_STATE.avatar, ...parsed.avatar },
-    notificationPrefs: {
-      ...INITIAL_STATE.notificationPrefs,
-      ...parsed.notificationPrefs,
-    },
-  };
-}
-
-function loadInitialState(): NiloAppState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return INITIAL_STATE;
-    const parsed = JSON.parse(raw) as Partial<NiloAppState>;
-    if (!parsed || typeof parsed !== 'object' || !parsed.profile) {
-      return INITIAL_STATE;
-    }
-    return hydrateState(parsed);
-  } catch {
-    return INITIAL_STATE;
-  }
-}
+type Quote = Pick<Asset,'price'|'dayChangePct'|'source'|'updatedAt'> & {historyPoints?: Asset['historyPoints']};
+const QUOTE_KEY='nilo_market_quotes_v2';
+function loadQuotes(): Record<string,Quote> { try { return JSON.parse(localStorage.getItem(QUOTE_KEY)??'{}') || {}; } catch { return {}; } }
 
 export default function App() {
-  const [state, setState] = useState<NiloAppState>(loadInitialState);
+  const {state: accountState,setState,user:firebaseUser,status:syncStatus,conflict,restore,deleteData,deleting,authLoading,accountRef}=useAccountState();
+  const [quoteCache,setQuoteCache]=useState(loadQuotes);
+  const [feed,setFeed]=useState<{owner:string;posts:CommunityPost[]}>({owner:"",posts:[]});
+  const owner=firebaseUser?.uid??"guest";
+  const remotePosts=feed.owner===owner?feed.posts:[];
+  const setRemotePosts=(action:CommunityPost[]|((p:CommunityPost[])=>CommunityPost[]))=>setFeed(prev=>({owner,posts:typeof action==='function'?action(prev.owner===owner?prev.posts:[]):action}));
+  const [likesBusy,setLikesBusy]=useState<string[]>([]);
+  const state = {...accountState,assets:accountState.assets.map(a=>{const q=quoteCache[a.ticker];return q&&a.assetClass!=='Renda Fixa'?{...a,price:q.price,dayChangePct:q.dayChangePct,source:q.source,updatedAt:q.updatedAt,historyPoints:q.historyPoints?.length?q.historyPoints:a.historyPoints,isIntegrated:true}:a;}),posts:[...remotePosts.map(p=>{const local=accountState.posts.find(x=>x.id===p.id);return local?{...p,comments:[...p.comments,...local.comments],reported:local.reported}:p;}),...accountState.posts.filter(p=>!p.id.startsWith('db_'))]};
+  const updateQuotes=(quotes:Record<string,Quote>)=>setQuoteCache(prev=>{const next={...prev,...quotes};try{localStorage.setItem(QUOTE_KEY,JSON.stringify(next));}catch{}return next;});
   const [activeTab, setActiveTab] = useState<MainTab>('inicio');
   const [bolsoSubTab, setBolsoSubTab] = useState<BolsoSubTab>('visao');
   const [investirSubTab, setInvestirSubTab] = useState<InvestirSubTab>('hub');
@@ -100,102 +58,15 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState('');
-  const [cloudReady, setCloudReady] = useState(false);
   const [quotesSyncing, setQuotesSyncing] = useState(false);
   const [lastQuotesSyncAt, setLastQuotesSyncAt] = useState<string | null>(null);
-  const pendingCloudSyncRef = useRef(false);
   const stateRef = useRef(state);
-  stateRef.current = state;
-
-  // Persist to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore quota errors gracefully
-    }
-  }, [state]);
-
-  // Listen to Firebase Auth & hydrate Cloud SQL state + shared community posts
-  useEffect(() => {
-    fetch('/api/community/posts')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { posts?: CommunityPost[] } | null) => {
-        if (data && Array.isArray(data.posts) && data.posts.length > 0) {
-          setState((prev) => {
-            const existingIds = new Set(prev.posts.map((p) => p.id));
-            const remotePosts = data.posts!.filter((p) => !existingIds.has(p.id));
-            return remotePosts.length > 0
-              ? { ...prev, posts: [...remotePosts, ...prev.posts] }
-              : prev;
-          });
-        }
-      })
-      .catch(() => {});
-
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      setCloudReady(false);
-      if (!user) return;
-
-      try {
-        const token = await user.getIdToken();
-        const res = await fetch('/api/me/state', {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { state?: Partial<NiloAppState> | null };
-          if (data.state && typeof data.state === 'object') {
-            setState(hydrateState(data.state));
-          } else {
-            await fetch('/api/me/state', {
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({ state: stateRef.current }),
-            });
-          }
-          setCloudReady(true);
-        }
-      } catch {
-        // Keep local-first state if network is offline
-      }
-    });
-
-    return () => unsub();
-  }, []);
-
-  // Debounced sync to Cloud SQL while authenticated (queues cleanly when offline)
-  useEffect(() => {
-    if (!firebaseUser || !cloudReady) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      pendingCloudSyncRef.current = true;
-      return;
-    }
-    const timer = setTimeout(async () => {
-      try {
-        const token = await firebaseUser.getIdToken();
-        const res = await fetch('/api/me/state', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ state }),
-        });
-        if (res.ok) {
-          pendingCloudSyncRef.current = false;
-        }
-      } catch {
-        pendingCloudSyncRef.current = true;
-      }
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [state, firebaseUser, cloudReady]);
+  stateRef.current=state;
+  useEffect(()=>{let cancelled=false;setRemotePosts([]);setLikesBusy([]);
+    const load=async()=>{try{const headers:Record<string,string>={};if(firebaseUser)headers.Authorization=`Bearer ${await firebaseUser.getIdToken()}`;const res=await fetch('/api/community/posts',{headers,cache:'no-store'});if(res.ok){const data=await res.json();if(!cancelled&&Array.isArray(data.posts))setRemotePosts(data.posts);}}catch{}};
+    void load();const timer=window.setInterval(load,30000);return()=>{cancelled=true;clearInterval(timer);};
+  },[firebaseUser]);
 
   // Real-time B3 stock/FII quotes sync (with offline fallback to persisted localStorage)
   const refreshMarketQuotes = async () => {
@@ -228,25 +99,7 @@ export default function App() {
       const quotesMap = data.quotes;
       if (!quotesMap || Object.keys(quotesMap).length === 0) return;
 
-      setState((prev) => ({
-        ...prev,
-        assets: prev.assets.map((asset) => {
-          const live = quotesMap[asset.ticker];
-          if (!live) return asset;
-          return {
-            ...asset,
-            price: live.price,
-            dayChangePct: live.dayChangePct,
-            updatedAt: live.updatedAt,
-            source: live.source,
-            isIntegrated: true,
-            historyPoints:
-              Array.isArray(live.historyPoints) && live.historyPoints.length >= 2
-                ? live.historyPoints
-                : asset.historyPoints,
-          };
-        }),
-      }));
+      updateQuotes(quotesMap);
       setLastQuotesSyncAt(data.fetchedAt ?? new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
     } catch {
       // Offline or transient network error — keep persisted quotes gracefully
@@ -260,6 +113,7 @@ export default function App() {
     if (!/^[A-Z]{4}\d{1,2}[A-Z]?$/.test(clean)) return false;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
 
+    const context=accountRef.current;
     setQuotesSyncing(true);
     try {
       const res = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(clean)}`);
@@ -279,7 +133,8 @@ export default function App() {
         >;
       };
       const live = data.quotes?.[clean];
-      if (!live) return false;
+      if (!live || accountRef.current!==context) return false;
+      updateQuotes({[clean]:live});
 
       const isFii = clean.endsWith('11') && !['BOVA11', 'IVVB11', 'SMAL11', 'HASH11'].includes(clean);
       const inferredSector: Asset['sector'] = isFii
@@ -296,21 +151,18 @@ export default function App() {
         name: live.name,
         assetClass: isFii ? 'FIIs' : 'Ações',
         sector: inferredSector,
-        price: live.price,
-        dayChangePct: live.dayChangePct,
-        source: live.source,
-        updatedAt: live.updatedAt,
-        isIntegrated: true,
-        historyPoints:
-          Array.isArray(live.historyPoints) && live.historyPoints.length > 0
-            ? live.historyPoints
-            : [{ label: 'Atual', value: live.price }],
+        price: 0,
+        dayChangePct: 0,
+        source: "Cotação disponível no cache de mercado",
+        updatedAt: "",
+        isIntegrated: false,
+        historyPoints: [],
         dividendHistory: [],
         risks: ['Verifique balanços trimestrais e comunicados oficiais no RI da companhia.'],
-        sectorNote: 'Cotação integrada em tempo real pela B3. Complete indicadores fundamentalistas na aba Editar se desejar.',
+        sectorNote: 'Cotação B3 fornecida pelo Yahoo Finance; pode haver atraso. Complete indicadores fundamentalistas na aba Editar se desejar.',
       };
 
-      handleAddAsset(newAsset);
+      if(!accountRef.current.draft.state.assets.some(a=>a.ticker===clean))handleAddAsset(newAsset);
       setSelectedTicker(live.ticker);
       return true;
     } catch {
@@ -330,24 +182,6 @@ export default function App() {
 
     const handleBackOnline = () => {
       void refreshMarketQuotes();
-      if (pendingCloudSyncRef.current && firebaseUser && cloudReady) {
-        firebaseUser
-          .getIdToken()
-          .then((token) =>
-            fetch('/api/me/state', {
-              method: 'PUT',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({ state: stateRef.current }),
-            })
-          )
-          .then((res) => {
-            if (res.ok) pendingCloudSyncRef.current = false;
-          })
-          .catch(() => {});
-      }
     };
 
     window.addEventListener('online', handleBackOnline);
@@ -355,7 +189,7 @@ export default function App() {
       window.clearInterval(interval);
       window.removeEventListener('online', handleBackOnline);
     };
-  }, [firebaseUser, cloudReady]);
+  }, [firebaseUser]);
 
   // Sync Tailwind dark class
   useEffect(() => {
@@ -482,7 +316,7 @@ export default function App() {
   const handleUpdateAsset = (updated: Asset) => {
     setState((prev) => ({
       ...prev,
-      assets: prev.assets.map((a) => (a.ticker === updated.ticker ? updated : a)),
+      assets: prev.assets.map(a=>a.ticker===updated.ticker ? {...updated,price:quoteCache[a.ticker]?.price===updated.price?a.price:updated.price,dayChangePct:a.dayChangePct,historyPoints:a.historyPoints,isIntegrated:a.isIntegrated}:a),
     }));
   };
 
@@ -498,14 +332,10 @@ export default function App() {
     });
   };
 
-  const handleAddPortfolioTx = (tx: Omit<PortfolioTransaction, 'id'>) => {
-    setState((prev) => ({
-      ...prev,
-      portfolioTransactions: [
-        ...prev.portfolioTransactions,
-        { ...tx, id: `ptx_${Date.now()}` },
-      ],
-    }));
+  const handleAddPortfolioTx = (tx: Omit<PortfolioTransaction, 'id'>): boolean => {
+    const next=[...accountRef.current.draft.state.portfolioTransactions,{...tx,id:crypto.randomUUID()}];
+    if(!validatePortfolioTransactions(next)){window.alert('Operação inválida: saldo insuficiente na data da venda ou em uma venda posterior.');return false;}
+    setState(prev=>({...prev,portfolioTransactions:next}));return true;
   };
 
   const handleAddDividend = (d: Omit<DividendRecord, 'id'>) => {
@@ -533,6 +363,7 @@ export default function App() {
       : undefined;
 
     if (firebaseUser) {
+      const context=accountRef.current;
       firebaseUser
         .getIdToken()
         .then((token) =>
@@ -552,12 +383,7 @@ export default function App() {
         )
         .then((res) => (res.ok ? res.json() : null))
         .then((data: { post?: CommunityPost } | null) => {
-          if (data?.post) {
-            setState((prev) => ({
-              ...prev,
-              posts: [data.post!, ...prev.posts],
-            }));
-          }
+          if (data?.post && context===accountRef.current) setRemotePosts(prev=>[data.post!,...prev.filter(p=>p.id!==data.post!.id)]);
         })
         .catch(() => {});
       return;
@@ -587,6 +413,7 @@ export default function App() {
   const handleSignInGoogle = async () => {
     setAuthError('');
     try {
+      if (!auth) throw Error("Firebase não configurado");
       await signInWithPopup(auth, googleAuthProvider);
     } catch {
       setAuthError('Não foi possível concluir o login com Google neste momento.');
@@ -595,26 +422,14 @@ export default function App() {
 
   const handleSignOutGoogle = async () => {
     setAuthError('');
-    await signOut(auth);
+    if (auth) await signOut(auth);
   };
 
   const handleDeleteAllAccountData = async () => {
     setAuthError('');
-    if (firebaseUser) {
-      try {
-        const token = await firebaseUser.getIdToken();
-        await fetch('/api/me/state', {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      } catch {
-        // Proceed with local cleanup even if cloud endpoint fails offline
-      }
-      await signOut(auth);
-    }
-    localStorage.removeItem(STORAGE_KEY);
-    setState(INITIAL_STATE);
-    setCloudReady(false);
+    const context=accountRef.current;
+    if(!await deleteData()){setAuthError('Exclusão não confirmada. Seus dados foram preservados.');return;}
+    if(firebaseUser&&auth&&accountRef.current===context&&auth.currentUser?.uid===firebaseUser.uid){try{await signOut(auth);}catch{setAuthError('Dados excluídos. Não foi possível encerrar a sessão.');}}
   };
 
   const handleCompleteLessonQuiz = (lesson: AcademyLesson) => {
@@ -737,7 +552,7 @@ export default function App() {
   };
 
   const handleExportBackup = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], {
+    const blob = new Blob([JSON.stringify(accountState, null, 2)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
@@ -750,19 +565,20 @@ export default function App() {
 
   const handleImportBackup = (jsonStr: string): { ok: boolean; message: string } => {
     try {
-      const parsed = JSON.parse(jsonStr) as Partial<NiloAppState>;
-      if (!parsed || typeof parsed !== 'object' || !parsed.profile || !Array.isArray(parsed.assets)) {
-        return { ok: false, message: 'Arquivo JSON inválido ou incompatível com o formato do Nilo.' };
-      }
-      setState(hydrateState(parsed));
+      const parsed = validateState(JSON.parse(jsonStr));
+      if(!parsed) return {ok:false,message:'Arquivo JSON inválido ou incompatível com o formato do Nilo.'};
+      setState(firebaseUser?{...parsed,profile:{...parsed.profile,name:firebaseUser.displayName??parsed.profile.name,email:firebaseUser.email??parsed.profile.email}}:parsed);
       return { ok: true, message: 'Backup restaurado com sucesso!' };
     } catch {
       return { ok: false, message: 'Erro ao ler o arquivo JSON selecionado.' };
     }
   };
 
+  if(authLoading) return <div role="status">Carregando sessão...</div>;
   return (
     <div className="min-h-screen bg-transparent text-[#102F38] dark:text-[#E4F5F6] flex flex-col">
+      {syncStatus && <div role="status" className="px-4 py-2 text-sm bg-[#E4F5F6] text-[#03454F]">{syncStatus} {conflict && <><button className="underline mx-2" onClick={handleExportBackup}>Exportar backup local</button><button className="underline mx-2" onClick={()=>void restore()}>Restaurar versão da nuvem</button></>}</div>}
+      {deleting && <div role="status" className="px-4 py-2">Excluindo dados…</div>}
       <OfflineBanner />
       <TopHeader
         activeTab={activeTab}
@@ -807,7 +623,7 @@ export default function App() {
       />
 
       <div className="flex-1 flex max-w-[1360px] w-full mx-auto">
-        <main
+        <main key={owner}
           className={`flex-1 min-w-0 pb-24 lg:py-6 lg:pb-12 lg:px-8 ${
             activeTab === 'inicio' ? 'px-0 pt-0' : 'px-4 py-4'
           }`}
@@ -893,60 +709,16 @@ export default function App() {
               onAddPost={handleAddPost}
               isAuthenticated={Boolean(firebaseUser)}
               onToggleLikePost={(postId) => {
-                if (firebaseUser && postId.startsWith('db_')) {
-                  firebaseUser
-                    .getIdToken()
-                    .then((token) =>
-                      fetch(`/api/community/posts/${encodeURIComponent(postId)}/like`, {
-                        method: 'POST',
-                        headers: { Authorization: `Bearer ${token}` },
-                      })
-                    )
-                    .catch(() => {});
+                if(postId.startsWith('db_')){
+                  if(!firebaseUser||likesBusy.includes(postId))return;
+                  const context=accountRef.current;const liked=!remotePosts.find(p=>p.id===postId)?.likedByMe;
+                  setLikesBusy(prev=>[...prev,postId]);
+                  void (async()=>{try{const res=await fetch(`/api/community/posts/${encodeURIComponent(postId)}/like`,{method:'POST',headers:{Authorization:`Bearer ${await firebaseUser.getIdToken()}`,'Content-Type':'application/json'},body:JSON.stringify({liked})});if(!res.ok)throw Error();const data=await res.json();if(context===accountRef.current)setRemotePosts(prev=>prev.map(p=>p.id===postId?{...p,likes:data.likes,likedByMe:data.likedByMe}:p));}catch{if(context===accountRef.current)window.alert('Não foi possível registrar a curtida. Tente novamente.');}finally{if(context===accountRef.current)setLikesBusy(prev=>prev.filter(id=>id!==postId));}})();return;
                 }
-                setState((prev) => ({
-                  ...prev,
-                  posts: prev.posts.map((p) =>
-                    p.id === postId
-                      ? {
-                          ...p,
-                          likedByMe: !p.likedByMe,
-                          likes: p.likedByMe ? Math.max(0, p.likes - 1) : p.likes + 1,
-                        }
-                      : p
-                  ),
-                }));
+                setState(prev=>({...prev,posts:prev.posts.map(p=>p.id===postId?{...p,likedByMe:!p.likedByMe,likes:p.likedByMe?Math.max(0,p.likes-1):p.likes+1}:p)}));
               }}
-              onAddComment={(postId, text) =>
-                setState((prev) => ({
-                  ...prev,
-                  posts: prev.posts.map((p) =>
-                    p.id === postId
-                      ? {
-                          ...p,
-                          comments: [
-                            ...p.comments,
-                            {
-                              id: `c_${Date.now()}`,
-                              author: prev.profile.name,
-                              text,
-                              createdAt: 'Agora',
-                              isLocal: true,
-                            },
-                          ],
-                        }
-                      : p
-                  ),
-                }))
-              }
-              onReportPost={(postId) =>
-                setState((prev) => ({
-                  ...prev,
-                  posts: prev.posts.map((p) =>
-                    p.id === postId ? { ...p, reported: true } : p
-                  ),
-                }))
-              }
+              onAddComment={(postId,text)=>setState(prev=>{const post=prev.posts.find(p=>p.id===postId)??remotePosts.find(p=>p.id===postId);if(!post)return prev;const local={...post,comments:[...(prev.posts.find(p=>p.id===postId)?.comments??[]),{id:crypto.randomUUID(),author:prev.profile.name,text,createdAt:'Agora',isLocal:true}]};return {...prev,posts:[local,...prev.posts.filter(p=>p.id!==postId)]};})}
+              onReportPost={postId=>setState(prev=>{const post=prev.posts.find(p=>p.id===postId)??remotePosts.find(p=>p.id===postId);return post?{...prev,posts:[{...post,reported:true},...prev.posts.filter(p=>p.id!==postId)]}:prev;})}
               onBlockAuthor={(authorName) =>
                 setState((prev) => ({
                   ...prev,
@@ -998,8 +770,7 @@ export default function App() {
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
               onResetAllData={() => {
-                localStorage.removeItem(STORAGE_KEY);
-                setState(INITIAL_STATE);
+                setState(firebaseUser?freshAccount(firebaseUser.displayName??'Investidor',firebaseUser.email??''):structuredClone(INITIAL_STATE));
               }}
               authUser={
                 firebaseUser

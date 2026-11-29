@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { adminAuth } from '../lib/firebase-admin.ts';
+import { getAdminAuth } from '../lib/firebase-admin.ts';
 
 export interface AuthenticatedUser {
   uid: string;
@@ -29,7 +29,7 @@ export async function requireAuth(
   }
 
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
+    const decoded = await getAdminAuth().verifyIdToken(idToken);
     req.user = {
       uid: decoded.uid,
       email: typeof decoded.email === 'string' ? decoded.email : '',

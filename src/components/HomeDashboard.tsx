@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { formatSalaryCommitment } from '../utils/finance';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -44,7 +45,8 @@ import {
   scoreAssetsForAporte,
 } from '../utils/finance';
 import { TrendAreaChart } from './Charts';
-import { AVATAR_PORTRAIT_URLS, MascotAvatarSVG } from './MascotAvatarSVG';
+import { AvatarPortrait } from './AvatarPortrait';
+import { hasAvatarArt } from '../data/avatarAssets';
 
 interface HomeDashboardProps {
   state: NiloAppState;
@@ -97,14 +99,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 }) => {
   const [customizing, setCustomizing] = useState(false);
   const [showChart, setShowChart] = useState(false);
-  const [homeAvatarBurst, setHomeAvatarBurst] = useState(false);
-  const [homePortraitFailed, setHomePortraitFailed] = useState(false);
   const [heroSearch, setHeroSearch] = useState('');
   const [heroFocused, setHeroFocused] = useState(false);
-
-  useEffect(() => {
-    setHomePortraitFailed(false);
-  }, [state.avatar.characterId]);
 
   const heroMatches = heroSearch.trim()
     ? state.assets
@@ -174,7 +170,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const activeCharacter = STORE_CATALOG.find(
     (item) => item.category === 'avatar' && item.characterId === state.avatar.characterId
   );
-  const characterDisplayName = activeCharacter
+  const characterDisplayName = activeCharacter && hasAvatarArt(state.avatar.characterId)
     ? activeCharacter.characterId === 'coruja'
       ? 'Coruja Nilo'
       : activeCharacter.name
@@ -206,8 +202,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     let pts = 0;
     if (cashflow.emergencyMonths >= 6) pts += 2;
     else if (cashflow.emergencyMonths >= 3) pts += 1;
-    if (cashflow.salaryCommitmentPct <= 60) pts += 2;
-    else if (cashflow.salaryCommitmentPct <= 80) pts += 1;
+    if (cashflow.salaryCommitmentPct !== null && cashflow.salaryCommitmentPct <= 60) pts += 2;
+    else if (cashflow.salaryCommitmentPct !== null && cashflow.salaryCommitmentPct <= 80) pts += 1;
     if (cashflow.projectedBalance >= 0) pts += 1;
     if (pts >= 4)
       return {
@@ -396,8 +392,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         );
 
       case 'jornada_avatar': {
-        const homePortraitUrl = AVATAR_PORTRAIT_URLS[state.avatar.characterId];
-        const animOn = state.avatar.animationsEnabled;
         const avatarQuote =
           cashflow.emergencyMonths >= 6
             ? `Reserva sólida e carteira alinhada ao seu plano, ${firstName}!`
@@ -410,41 +404,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           >
             <div className="flex items-center gap-4">
               {state.avatar.showOnHome && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHomeAvatarBurst(true);
-                    window.setTimeout(() => setHomeAvatarBurst(false), 820);
-                  }}
-                  aria-label="Interagir com o mascote Nilo"
-                  className="relative shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#00B8BD] rounded-full cursor-pointer min-w-[48px] min-h-[48px]"
-                >
-                  <div className={homeAvatarBurst ? 'animate-nilo-celebrate' : ''}>
-                    <div className={animOn ? 'animate-nilo-breathe' : ''}>
-                      <div className={animOn ? 'animate-nilo-tilt' : ''}>
-                        <div className="relative w-16 h-16 rounded-full overflow-hidden bg-[#03454F] border-2 border-[#B9E5E8] dark:border-[#00B8BD]/70">
-                          {homePortraitUrl && !homePortraitFailed ? (
-                            <img
-                              src={homePortraitUrl}
-                              alt="Mascote Nilo"
-                              referrerPolicy="no-referrer"
-                              onError={() => setHomePortraitFailed(true)}
-                              className="w-full h-full object-cover object-top"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <MascotAvatarSVG
-                                avatar={state.avatar}
-                                size="sm"
-                                preferPortrait={false}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </button>
+                <AvatarPortrait avatar={state.avatar} size="sm" interactive />
               )}
 
               <div className="flex-1 min-w-0 space-y-1.5">
@@ -758,7 +718,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     {financialHealth.label}
                   </p>
                   <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE]">
-                    Comp. {formatNumber(cashflow.salaryCommitmentPct, 0)}% · {formatNumber(cashflow.emergencyMonths, 1)}m
+                    Comp. {formatSalaryCommitment(cashflow.salaryCommitmentPct, 0)} · {formatNumber(cashflow.emergencyMonths, 1)}m
                   </p>
                 </div>
               </button>

@@ -73,3 +73,36 @@
   background: rgba(15, 76, 129, 0.2);
   border-radius: 9999px;
 }
+
+/* Nilo image avatar: transform-only motion, no canvas/WebGL or SVG. */
+.nilo-logo { object-fit: contain; border-radius: 50%; background: #03454f; border: 1px solid #00b8bd66; flex-shrink: 0; }
+.nilo-avatar-portrait { position: relative; aspect-ratio: 1; flex-shrink: 0; display: grid; place-items: center; user-select: none; }
+.nilo-avatar-sm { width: 72px; }
+.nilo-avatar-md { width: 124px; max-width: 100%; }
+.nilo-avatar-lg { width: 160px; max-width: 100%; }
+.nilo-avatar-float, .nilo-avatar-breathe, .nilo-avatar-body { width: 100%; height: 100%; position: relative; transform-origin: 50% 85%; }
+.nilo-avatar-image, .nilo-avatar-layer { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.nilo-avatar-layer { right: auto; bottom: auto; }
+.nilo-avatar-alt { border-radius: 16px; }
+.nilo-avatar-unavailable { display: grid; height: 100%; place-items: center; color: #e4f5f6; font-size: .75rem; }
+.nilo-avatar-touch { display: inline-grid; place-items: center; border-radius: 18px; cursor: pointer; position: relative; z-index: 1; flex-shrink: 0; }
+.nilo-avatar-touch:focus-visible, .nilo-avatar-sparkle:focus-visible { outline: 2px solid #00b8bd; outline-offset: 3px; }
+.nilo-avatar-touch-motion:active { transform: rotate(-6deg) scale(.97); transition: transform .18s ease; }
+.nilo-avatar-motion .nilo-avatar-float { animation: nilo-avatar-float 4s ease-in-out infinite; }
+.nilo-avatar-motion .nilo-avatar-breathe { animation: nilo-avatar-breathe 3.2s ease-in-out infinite; }
+.nilo-avatar-motion .nilo-avatar-celebrate { animation: nilo-avatar-jump .85s ease-in-out 1; }
+.nilo-avatar-preview .nilo-avatar-float, .nilo-avatar-preview .nilo-avatar-breathe { animation-iteration-count: 1; }
+.nilo-avatar-preview.nilo-avatar-motion .nilo-avatar-body { animation: nilo-avatar-jump .85s ease-in-out 1; }
+.nilo-avatar-studio { position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; isolation: isolate; border: 1px solid #00b8bd55; background: #03454f; border-radius: 20px; }
+.nilo-avatar-scenario { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.nilo-avatar-equipped { position: absolute; bottom: 8px; left: 8px; display: flex; flex-direction: column; gap: 4px; z-index: 2; }
+.nilo-avatar-equipped > span { width: 30px; height: 30px; border: 1px solid #00b8bd77; border-radius: 8px; background: #02242acc; overflow: hidden; }
+.nilo-item-thumbnail { width: 100%; height: 100%; object-fit: contain; }
+.nilo-avatar-sparkle { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; border-radius: 50%; background: #00b8bd; color: #03454f; display: grid; place-items: center; z-index: 2; }
+.nilo-avatar-pending { position: absolute; bottom: 4px; right: 6px; font-size: 9px; color: #e4f5f6; background: #03454fee; border-radius: 6px; padding: 2px 5px; z-index: 2; max-width: 70%; }
+@keyframes nilo-avatar-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes nilo-avatar-breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.025, 1.015); } }
+@keyframes nilo-avatar-jump { 0%,100% { transform: translateY(0) rotate(0); filter: none; } 38% { transform: translateY(-9px) rotate(-5deg) scale(1.04); filter: drop-shadow(0 0 8px #00d2d6); } 70% { transform: translateY(0) rotate(3deg); filter: drop-shadow(0 0 4px #f6c85f); } }
+@media (prefers-reduced-motion: reduce) {
+  .nilo-avatar-motion *, .nilo-avatar-touch-motion:active { animation: none !important; transition: none !important; transform: none !important; filter: none !important; }
+}

@@ -170,6 +170,7 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   assert.equal(normRes.expensesRealized, 2000);
   assert.equal(normRes.essentialExpenses, 2000);
   // Comprometimento = 3000 / (5000 + 1000) = 50%
+  if (normRes.salaryCommitmentPct === null) throw new Error('Comprometimento salarial indisponivel');
   approxEqual(normRes.salaryCommitmentPct, 50, 1e-6, 'Comprometimento salarial');
   // Reserva = 15000 / 2000 = 7.5 meses
   approxEqual(normRes.emergencyMonths, 7.5, 1e-6, 'Meses da reserva de emergência');
@@ -299,6 +300,7 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   // Renda passiva: 4000/mês = 48000/ano @ 8% = 600.000
   const passive = calcPassiveIncomeCapital(4000, 8);
   assert.equal(passive.annualIncome, 48000);
+  if (passive.neededCapital === null) throw new Error('Capital necessario indisponivel');
   approxEqual(passive.neededCapital, 600000, 1e-4, 'Capital para renda passiva');
 
   // Independência financeira: 0 aporte com patrimônio inicial > 0 rendendo juros compostos reais

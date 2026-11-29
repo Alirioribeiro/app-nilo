@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { INITIAL_STATE } from '../src/data/initialState.ts';
+import { freshAccount, validateState } from '../src/utils/stateValidation.ts';
+import { calcPassiveIncomeCapital,calcFinancialIndependence,computeMonthlyCashflow,validatePortfolioTransactions } from '../src/utils/finance.ts';
+import type { PortfolioTransaction } from '../src/types/nilo.ts';
+const tx=(type:PortfolioTransaction['type'],quantity:number,date:string):PortfolioTransaction=>({id:`${type}${date}`,ticker:'ITSA4',type,quantity,date,unitPrice:10,costs:0});
+test('venda acima do saldo e venda retroativa',()=>{const buy=tx('compra',10,'2026-01-01');const sell=tx('venda',7,'2026-03-01');assert.equal(validatePortfolioTransactions([buy,tx('venda',11,'2026-02-01')]),false);assert.equal(validatePortfolioTransactions([buy,sell,tx('venda',4,'2026-02-01')]),false);assert.equal(validatePortfolioTransactions([buy,sell,tx('venda',3,'2026-02-01')]),true);assert.equal(validatePortfolioTransactions([tx('venda',1,'2025-12-31'),buy]),false);});
+test('taxa zero com meta positiva',()=>{assert.equal(calcPassiveIncomeCapital(1000,0).neededCapital,null);assert.deepEqual(calcFinancialIndependence(1000,0,1e6,1000,5),{neededCapital:null,months:0,reachable:false});assert.equal(calcPassiveIncomeCapital(0,0).neededCapital,0);});
+test('competência do holerite',()=>{const s=freshAccount();s.payslip.referenceMonth='2026-01';s.payslip.netSalary=2000;s.transactions=[{id:'x',title:'Conta',amount:1000,type:'despesa',category:'Moradia',date:'2026-01-05',paid:true,recurring:false}];assert.equal(computeMonthlyCashflow(s,'2026-01').salaryCommitmentPct,50);assert.equal(computeMonthlyCashflow(s,'2026-02').salaryCommitmentPct,null);s.payslip.netSalary=0;assert.equal(computeMonthlyCashflow(s,'2026-01').salaryCommitmentPct,null);});
+test('backup válido, legado e inválido',()=>{assert.ok(validateState(INITIAL_STATE));assert.ok(validateState({profile:INITIAL_STATE.profile,assets:[]}));assert.ok(validateState(freshAccount()));for(const bad of [{transactions:null},{assets:[null]},{portfolioTransactions:[{ticker:'ITSA4'}]},{gamification:{completedLessons:null}},{posts:[{id:'x'}]},{budget:{categoryLimits:null}},{version:999}])assert.equal(validateState({...INITIAL_STATE,...bad}),null);});
+
+// Cotações determinísticas: não dependem da disponibilidade do Yahoo.
+import { dailyVariation } from '../src/utils/marketQuote.ts';
+test('variação B3 utiliza o fechamento da sessão anterior, não o início do mês',()=>{
+ const t=(d:string)=>Date.parse(d)/1000;
+ const meta={regularMarketTime:t('2026-11-30T20:00:00Z'),previousClose:9};
+ const ts=[t('2026-11-25T20:00:00Z'),t('2026-11-27T20:00:00Z'),t('2026-11-30T20:00:00Z')];
+ assert.equal(dailyVariation(11,meta,ts,[8,10,11]),10);
+ assert.equal(dailyVariation(11,{...meta,regularMarketChangePercent:2.5},ts,[8,10,11]),2.5);
+ assert.equal(dailyVariation(11,meta,[ts[2],ts[1],ts[0]],[11,10,8]),10);
+ assert.equal(dailyVariation(11,{...meta,previousClose:10},[],[]),10);
+});

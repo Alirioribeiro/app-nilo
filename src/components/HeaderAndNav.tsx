@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { Asset, MainTab, ThemeMode } from '../types/nilo';
 import { formatBRL, formatPercent } from '../utils/finance';
-import { NiloMascotLogo } from './MascotAvatarSVG';
+import { NiloMascotLogo } from './AvatarPortrait';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {

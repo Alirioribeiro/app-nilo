@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { NiloAppState, NotificationItem, NotificationPrefs } from '../types/nilo';
 import { runRuleBasedAssistant } from '../utils/finance';
-import { NiloMascotLogo } from './MascotAvatarSVG';
+import { NiloMascotLogo } from './AvatarPortrait';
 
 function getNotificationBadge(category: NotificationItem['category']) {
   switch (category) {

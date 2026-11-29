@@ -3,6 +3,8 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from './schema.ts';
 
 export const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  port: process.env.SQL_PORT ? Number(process.env.SQL_PORT) : undefined,
   host: process.env.SQL_HOST,
   user: process.env.SQL_USER,
   password: process.env.SQL_PASSWORD,

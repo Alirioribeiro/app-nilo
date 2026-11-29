@@ -62,7 +62,7 @@ interface InvestirViewProps {
   onTogglePaused: (ticker: string) => void;
   onUpdateAsset: (asset: Asset) => void;
   onAddAsset: (asset: Asset) => void;
-  onAddPortfolioTx: (tx: Omit<PortfolioTransaction, 'id'>) => void;
+  onAddPortfolioTx: (tx: Omit<PortfolioTransaction, 'id'>) => boolean;
   onAddDividend: (d: Omit<DividendRecord, 'id'>) => void;
   onAddSnapshot: (month: string, marketValue: number, invested: number) => void;
   onUpdateValuationSettings: (s: ValuationSettings) => void;
@@ -294,7 +294,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
             disabled={!online || quotesSyncing}
             onClick={onRefreshQuotes}
             className="min-h-[48px] sm:min-h-[38px] px-4 py-1.5 rounded-full bg-[#EEF6F7] dark:bg-[#083842] border border-[#E2EFF0] dark:border-[#0E4A54] text-[11px] font-bold text-[#03454F] dark:text-[#E4F5F6] flex items-center gap-1.5 hover:bg-[#D2F5F7] dark:hover:bg-[#0B4A56] disabled:opacity-65 transition-colors"
-            title={online ? 'Atualizar cotações B3 em tempo real' : 'Modo offline — últimas cotações salvas'}
+            title={online ? 'Atualizar cotações B3 via Yahoo Finance' : 'Modo offline — últimas cotações salvas'}
           >
             <RefreshCw className={`w-3.5 h-3.5 text-[#007E89] dark:text-[#00D2D6] ${quotesSyncing ? 'animate-spin' : ''}`} />
             <span>
@@ -735,7 +735,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   </p>
                   <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE]">
                     {online
-                      ? 'Toque ao lado para importar cotação e variação em tempo real da B3.'
+                      ? 'Toque ao lado para importar cotação e variação da B3 via Yahoo Finance (pode haver atraso).'
                       : 'Conecte-se à internet para importar novos tickers da B3.'}
                   </p>
                   {importError && (
@@ -1490,7 +1490,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   );
                   const costs = Math.max(0, Number(ptxForm.costs) || 0);
                   if (qty <= 0 || unitPrice <= 0) return;
-                  onAddPortfolioTx({
+                  const saved = onAddPortfolioTx({
                     ticker: ptxForm.ticker,
                     type: ptxForm.type,
                     quantity: qty,
@@ -1498,7 +1498,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     costs,
                     date: ptxForm.date,
                   });
-                  setPtxForm({ ...ptxForm, quantity: '10', unitPrice: '' });
+                  if(saved) setPtxForm({ ...ptxForm, quantity: '10', unitPrice: '' });
                 }}
                 className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3 h-fit shadow-[0_2px_10px_rgba(3,61,70,0.04)]"
               >

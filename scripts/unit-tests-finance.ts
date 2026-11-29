@@ -5,14 +5,9 @@ import type { Asset, PortfolioTransaction, ValuationSettings } from '../src/type
 import {
   calcROIC,
   calcROE,
-  calcPassiveIncomeCapital,
-  calcFinancialIndependence,
   computePortfolioSummary,
-  computeMonthlyCashflow,
   evaluateAssetValuation,
   scoreAssetsForAporte,
-  validatePortfolioSellTransactions,
-  validateBackupState,
 } from '../src/utils/finance.ts';
 
 function assertApprox(actual: number, expected: number, tolerance = 1e-4, label = 'Valor') {
@@ -274,70 +269,3 @@ describe('3. ROE, ROIC e Pontuação Fundamentalista (ITSA4 e WEGE3)', () => {
     assert.ok(result.candidates[1].warnings.length >= 1, 'Deve emitir alerta de rentabilidade negativa/nula');
   });
 });
-
-describe('4. Testes de Regressão (Venda Acima do Saldo, Taxa Zero, Competência do Holerite e Backup Inválido)', () => {
-  it('rejeita venda acima do saldo na data ou saldo insuficiente', () => {
-    const txsValid: PortfolioTransaction[] = [
-      { id: '1', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10, costs: 0, date: '2026-01-01' },
-      { id: '2', ticker: 'ITSA4', type: 'venda', quantity: 50, unitPrice: 12, costs: 0, date: '2026-01-02' },
-    ];
-    const resValid = validatePortfolioSellTransactions(txsValid);
-    assert.equal(resValid.valid, true, 'Venda parcial válida deve ser aceita');
-
-    const txsOverSell: PortfolioTransaction[] = [
-      { id: '1', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10, costs: 0, date: '2026-01-01' },
-      { id: '2', ticker: 'ITSA4', type: 'venda', quantity: 150, unitPrice: 12, costs: 0, date: '2026-01-02' },
-    ];
-    const resInvalid = validatePortfolioSellTransactions(txsOverSell);
-    assert.equal(resInvalid.valid, false, 'Venda acima do saldo deve ser rejeitada');
-  });
-
-  it('exige taxa positiva para meta positiva em renda passiva e independência financeira', () => {
-    const piZeroRate = calcPassiveIncomeCapital(2000, 0);
-    assert.equal(piZeroRate.reachable, false, 'Taxa zero não pode indicar meta atingida para renda positiva');
-    assert.equal(piZeroRate.neededCapital, Number.POSITIVE_INFINITY, 'Taxa zero exige capital infinito');
-
-    const fiZeroRate = calcFinancialIndependence(5000, 4, 100000, 500, 0);
-    assert.equal(fiZeroRate.reachable, false, 'Taxa real zero sem aportes suficientes não atinge FI');
-  });
-
-  it('calcula comprometimento salarial apenas na competência do holerite', () => {
-    const testState = {
-      ...INITIAL_STATE,
-      payslip: {
-        ...INITIAL_STATE.payslip,
-        netSalary: 5000,
-        benefits: 1000,
-        otherIncome: 0,
-        referenceMonth: '2026-05',
-      },
-      transactions: [
-        { id: 'e1', type: 'despesa' as const, category: 'Moradia' as const, amount: 2000, date: '2026-05-10', title: 'Aluguel', paid: true, recurring: false },
-      ],
-    };
-
-    const cashflowInCompetencia = computeMonthlyCashflow(testState, '2026-05');
-    assert.equal(cashflowInCompetencia.salaryExpected, 6000);
-    assert.equal(cashflowInCompetencia.salaryCommitmentPct > 0, true);
-
-    const cashflowOutside = computeMonthlyCashflow(testState, '2026-06');
-    assert.equal(cashflowOutside.salaryExpected, 0, 'Fora da competência, salário esperado deve ser 0');
-  });
-
-  it('rejeita backups estruturalmente inválidos ou malformados', () => {
-    const invalidBackup1 = null;
-    const res1 = validateBackupState(invalidBackup1);
-    assert.equal(res1.valid, false);
-
-    const invalidBackup2 = { assets: [], portfolioTransactions: 'not-an-array' };
-    const res2 = validateBackupState(invalidBackup2);
-    assert.equal(res2.valid, false, 'portfolioTransactions não array deve ser rejeitado');
-
-    const validBackup = {
-      ...INITIAL_STATE,
-    };
-    const resValid = validateBackupState(validBackup);
-    assert.equal(resValid.valid, true, 'Backup estruturado válido deve ser aceito');
-  });
-});
-

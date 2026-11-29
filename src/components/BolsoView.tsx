@@ -1,3 +1,4 @@
+import { formatSalaryCommitment } from '../utils/finance';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -557,7 +558,7 @@ export const BolsoView: React.FC<BolsoViewProps> = ({
                     Fluxo e Orçamento
                   </h2>
                   <span className="text-xs font-bold text-[#007E89] dark:text-[#00D2D6] tabular-nums">
-                    Comp. {formatNumber(cashflow.salaryCommitmentPct, 0)}%
+                    Comp. {formatSalaryCommitment(cashflow.salaryCommitmentPct, 0)}
                   </span>
                 </div>
 
@@ -870,7 +871,7 @@ export const BolsoView: React.FC<BolsoViewProps> = ({
             <p className="text-sm text-[#03454F] dark:text-[#E4F5F6]">
               Comprometimento atual no mês {selectedMonth}:{' '}
               <strong className="font-display text-xl tabular-nums text-[#007E89] dark:text-[#00D2D6]">
-                {formatNumber(cashflow.salaryCommitmentPct, 1)}%
+                {formatSalaryCommitment(cashflow.salaryCommitmentPct, 1)}
               </strong>
             </p>
             <div className="rounded-2xl bg-[#EEF6F7] dark:bg-[#083842] p-4 text-xs space-y-2 text-[#4E6F75] dark:text-[#9AC9CE]">

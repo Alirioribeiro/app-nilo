@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Bell,
@@ -48,7 +48,8 @@ import {
 } from '../types/nilo';
 import { formatBRL, getLevelInfo } from '../utils/finance';
 import { Avatar3DViewer } from './Avatar3DViewer';
-import { MascotAvatarSVG, NiloMascotLogo } from './MascotAvatarSVG';
+import { AvatarPortrait, AvatarItemThumbnail, NiloMascotLogo } from './AvatarPortrait';
+import { AVATAR_LAYERS, hasAvatarArt } from '../data/avatarAssets';
 import { PWAInstallCard } from './PWAInstallButton';
 
 export type MenuSubView =
@@ -125,6 +126,9 @@ export const MenuView: React.FC<MenuViewProps> = ({
   const [storeFilter, setStoreFilter] = useState<'todos' | StoreItem['category']>('todos');
   const [storeFeedback, setStoreFeedback] = useState('');
   const [celebrating, setCelebrating] = useState(false);
+  const celebrateTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(celebrateTimer.current), []);
+  const [tryOn, setTryOn] = useState<{ id: string; sequence: number } | null>(null);
   const [avatarTab, setAvatarTab] = useState<'roupa' | 'acessorio' | 'cenario' | 'avatar'>('roupa');
 
   // Outros bens form
@@ -150,6 +154,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
   };
 
   const handleStoreAction = (item: StoreItem) => {
+    if (item.category === 'avatar' && item.characterId && !hasAvatarArt(item.characterId)) return;
     const unlocked = state.gamification.unlockedItems.includes(item.id) || item.price === 0;
     if (unlocked) {
       if (item.category !== 'medalha') {
@@ -164,7 +169,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
 
   if (subView === 'avatar') {
     const activeCharacter = STORE_CATALOG.find(
-      (i) => i.category === 'avatar' && i.characterId === state.avatar.characterId
+      (i) => i.category === 'avatar' && i.characterId === state.avatar.characterId && hasAvatarArt(i.characterId)
     );
     const unlockedForTab = STORE_CATALOG.filter(
       (i) =>
@@ -195,8 +200,10 @@ export const MenuView: React.FC<MenuViewProps> = ({
               celebrating={celebrating}
               heightClass="h-44 sm:h-48"
               onTriggerCelebrate={() => {
+                if (!state.avatar.animationsEnabled) return;
+                window.clearTimeout(celebrateTimer.current);
                 setCelebrating(true);
-                setTimeout(() => setCelebrating(false), 1200);
+                celebrateTimer.current = window.setTimeout(() => setCelebrating(false), 950);
               }}
             />
           </div>
@@ -278,6 +285,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onEquipItem(item)}
+                  disabled={item.category === 'avatar' && !!item.characterId && !hasAvatarArt(item.characterId)}
                   className={`rounded-2xl p-2.5 border text-left transition-all flex flex-col items-center gap-1.5 ${
                     eq
                       ? 'bg-[#D2F5F7] dark:bg-[#084A56] border-[#007E89] dark:border-[#00D2D6] shadow-xs'
@@ -285,7 +293,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
                   }`}
                 >
                   {item.category === 'avatar' && item.characterId ? (
-                    <MascotAvatarSVG
+                    <AvatarPortrait
                       avatar={{ ...state.avatar, characterId: item.characterId }}
                       size="sm"
                     />
@@ -294,7 +302,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
                       className="relative w-11 h-11 rounded-xl border border-[#E2EFF0] dark:border-white/25 flex items-center justify-center shadow-inner"
                       style={{ backgroundColor: swatch }}
                     >
-                      {renderWardrobeIcon(item)}
+                      {AVATAR_LAYERS[item.id] ? <AvatarItemThumbnail itemId={item.id} /> : renderWardrobeIcon(item)}
                       {eq && (
                         <span className="absolute -right-1.5 -top-1.5 w-4 h-4 rounded-full bg-[#033D46] dark:bg-[#00D2D6] text-white dark:text-[#02242A] flex items-center justify-center shadow">
                           <Check className="w-3 h-3 stroke-[3]" />
@@ -305,6 +313,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
                   <span className="text-[11px] font-bold text-center text-[#043840] dark:text-white leading-tight line-clamp-2">
                     {item.name}
                   </span>
+                  {item.characterId && !hasAvatarArt(item.characterId) && <span className="text-[10px]">Arte em preparação</span>}
                 </button>
               );
             })}
@@ -375,11 +384,18 @@ export const MenuView: React.FC<MenuViewProps> = ({
             const equipped = isEquipped(item);
             const canAfford = state.gamification.coins >= item.price;
 
+            const available = !item.characterId || hasAvatarArt(item.characterId);
+            const testing = tryOn?.id === item.id;
+            const previewAvatar: EquippedAvatar = {
+              ...state.avatar,
+              ...(item.characterId ? { characterId: item.characterId } : {}),
+              ...(item.category === 'roupa' ? { outfitId: item.id } : {}),
+              ...(item.category === 'acessorio' ? { accessoryId: item.id } : {}),
+              ...(item.category === 'cenario' ? { scenarioId: item.id } : {}),
+            };
             return (
-              <button
+              <article
                 key={item.id}
-                type="button"
-                onClick={() => handleStoreAction(item)}
                 className={`rounded-[24px] bg-white dark:bg-[#052E36] text-[#043840] dark:text-white p-3.5 border text-center flex flex-col items-center justify-between gap-3 transition-all active:scale-[0.98] shadow-[0_2px_10px_rgba(3,61,70,0.04)] ${
                   equipped
                     ? 'border-[#007E89] dark:border-[#00D2D6] ring-2 ring-[#00B8BD]/30'
@@ -389,9 +405,11 @@ export const MenuView: React.FC<MenuViewProps> = ({
                 <div className="w-full flex flex-col items-center gap-2">
                   {item.category === 'avatar' && item.characterId ? (
                     <div className="w-full flex justify-center">
-                      <MascotAvatarSVG
-                        avatar={{ ...state.avatar, characterId: item.characterId }}
+                      <AvatarPortrait
+                        key={testing ? tryOn?.sequence : 0}
+                        avatar={previewAvatar}
                         size="md"
+                        preview
                       />
                     </div>
                   ) : (
@@ -401,7 +419,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
                         backgroundColor: ITEM_SWATCH_COLORS[item.id] ?? '#03505C',
                       }}
                     >
-                      <ShoppingBag className="w-8 h-8 text-white" />
+                      {AVATAR_LAYERS[item.id] ? <AvatarItemThumbnail itemId={item.id} /> : <ShoppingBag className="w-8 h-8 text-white" />}
                     </div>
                   )}
 
@@ -415,6 +433,11 @@ export const MenuView: React.FC<MenuViewProps> = ({
                   </div>
                 </div>
 
+                {!available && <p className="text-[11px] font-semibold text-[#4E6F75] dark:text-[#9DE2E8]">Arte em preparação · prévia da coruja</p>}
+                {AVATAR_LAYERS[item.id]?.provisional && <p className="text-[11px] text-[#4E6F75] dark:text-[#9DE2E8]">Arte provisória{item.category === 'roupa' ? ' · variação de cor do moletom' : ''}</p>}
+                {item.category !== 'medalha' && <button type="button" disabled={!available} onClick={() => setTryOn(previous => ({ id: item.id, sequence: (previous?.sequence ?? 0) + 1 }))} className="w-full min-h-[40px] rounded-xl border border-[#007E89] text-[#007E89] dark:text-[#9DE2E8] text-xs font-bold disabled:opacity-50">Experimentar</button>}
+                {testing && !item.characterId && item.category !== 'medalha' && <div className="w-full"><Avatar3DViewer key={tryOn?.sequence} avatar={previewAvatar} heightClass="h-36" compact celebrating /><p className="text-[10px] mt-1">Apenas prévia · não altera seus itens</p></div>}
+                <button type="button" disabled={!available || (equipped || (unlocked && item.category === 'medalha'))} onClick={() => handleStoreAction(item)} className="min-h-[40px] w-full flex justify-center items-center rounded-xl focus-visible:ring-2 focus-visible:ring-[#00B8BD] disabled:opacity-60" aria-label={`${unlocked ? 'Equipar' : 'Comprar'} ${item.name}`}>
                 {equipped ? (
                   <span className="w-8 h-8 rounded-full bg-emerald-500 text-white dark:text-[#02242A] flex items-center justify-center shadow-sm">
                     <Check className="w-4 h-4 stroke-[3]" />
@@ -435,7 +458,8 @@ export const MenuView: React.FC<MenuViewProps> = ({
                     {item.price}
                   </span>
                 )}
-              </button>
+                </button>
+              </article>
             );
           })}
         </div>

@@ -25,7 +25,7 @@ import {
 } from '../utils/finance';
 import { AllocationDonut } from './Charts';
 import { Avatar3DViewer } from './Avatar3DViewer';
-import { NiloMascotLogo } from './MascotAvatarSVG';
+import { NiloMascotLogo } from './AvatarPortrait';
 
 export type ConectaSubTab = 'feed' | 'carteiras' | 'jornada' | 'academia';
 
@@ -481,7 +481,6 @@ export const ConectaView: React.FC<ConectaViewProps> = ({
             <div className="w-full md:w-52 shrink-0 rounded-2xl overflow-hidden">
               <Avatar3DViewer
                 avatar={state.avatar}
-                celebrating={state.gamification.xp >= 1000}
                 heightClass="h-40 sm:h-44"
                 compact
               />

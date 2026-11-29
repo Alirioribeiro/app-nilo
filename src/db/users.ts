@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from './index.ts';
-import { communityPosts, postLikes, userStates, users } from './schema.ts';
+import { communityLikes, communityPosts, userStates, users } from './schema.ts';
 
 export async function getOrCreateUser(uid: string, email: string, displayName: string) {
   const existing = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
@@ -29,17 +29,8 @@ export async function getOrCreateUser(uid: string, email: string, displayName: s
 }
 
 export async function getUserStateByUid(uid: string) {
-  const userRows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
-  if (userRows.length === 0) return null;
-
-  const stateRows = await db
-    .select()
-    .from(userStates)
-    .where(eq(userStates.userId, userRows[0].id))
-    .limit(1);
-
-  if (stateRows.length === 0) return null;
-  return stateRows[0];
+  const rows = await db.select({ state: userStates }).from(userStates).innerJoin(users,eq(userStates.userId,users.id)).where(eq(users.uid,uid)).limit(1);
+  return rows[0]?.state ?? null;
 }
 
 export async function upsertUserStateByUid(
@@ -47,72 +38,27 @@ export async function upsertUserStateByUid(
   email: string,
   displayName: string,
   stateJson: unknown,
-  clientVersion?: number
+  expectedVersion: number,
 ) {
-  const user = await getOrCreateUser(uid, email, displayName);
-  const existing = await db
-    .select()
-    .from(userStates)
-    .where(eq(userStates.userId, user.id))
-    .limit(1);
-
-  const currentDbVersion = existing.length > 0 ? existing[0].stateVersion : 0;
-  const nextVersion = currentDbVersion + 1;
-
-  if (
-    typeof clientVersion === 'number' &&
-    Number.isInteger(clientVersion) &&
-    clientVersion < currentDbVersion
-  ) {
-    const err = new Error('CONFILCT_VERSION');
-    (err as unknown as { statusCode: number }).statusCode = 409;
-    throw err;
+  if (expectedVersion === 0) {
+    const user = await getOrCreateUser(uid, email, displayName);
+    const rows = await db.insert(userStates).values({ userId: user.id, stateJson, version: 1 })
+      .onConflictDoNothing({ target: userStates.userId }).returning();
+    return rows[0] ?? null;
   }
-
-  const saved = await db
-    .insert(userStates)
-    .values({
-      userId: user.id,
-      stateJson,
-      stateVersion: nextVersion,
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: userStates.userId,
-      set: {
-        stateJson,
-        stateVersion: nextVersion,
-        updatedAt: new Date(),
-      },
-    })
-    .returning();
-
-  return saved[0];
+  const rows = await db.update(userStates).set({ stateJson, version: sql`${userStates.version} + 1`, updatedAt: new Date() })
+    .where(and(eq(userStates.version, expectedVersion), sql`${userStates.userId} = (select id from users where uid = ${uid})`)).returning();
+  return rows[0] ?? null;
 }
 
-export async function listCommunityPosts(uid?: string) {
-  const posts = await db
-    .select()
-    .from(communityPosts)
-    .orderBy(desc(communityPosts.createdAt))
-    .limit(30);
-
-  if (!uid) {
-    return posts.map((p) => ({ ...p, userLiked: false }));
-  }
-
-  const user = await getOrCreateUser(uid, '', '');
-  const likes = await db
-    .select()
-    .from(postLikes)
-    .where(eq(postLikes.userId, user.id));
-
-  const likedPostIds = new Set(likes.map((l) => l.postId));
-
-  return posts.map((p) => ({
-    ...p,
-    userLiked: likedPostIds.has(p.id),
-  }));
+export async function listCommunityPosts(limit = 30, uid?: string) {
+  return db.select({ ...communityPostFields(),
+    likes: sql<number>`(${communityPosts.likes} + (select count(*) from community_likes where post_id = community_posts.id))::int`,
+    likedByMe: sql<boolean>`exists(select 1 from community_likes l join users u on u.id = l.user_id where l.post_id = community_posts.id and u.uid = ${uid ?? ''})`,
+  }).from(communityPosts).orderBy(desc(communityPosts.createdAt)).limit(limit);
+}
+function communityPostFields() {
+  return { id: communityPosts.id, authorName: communityPosts.authorName, groupName: communityPosts.groupName, content: communityPosts.content, sharedAllocationJson: communityPosts.sharedAllocationJson, createdAt: communityPosts.createdAt };
 }
 
 export async function createCommunityPost(params: {
@@ -140,69 +86,18 @@ export async function createCommunityPost(params: {
   return inserted[0];
 }
 
-export async function togglePostLike(uid: string, email: string, displayName: string, postId: number) {
-  const user = await getOrCreateUser(uid, email, displayName);
-  
-  // Check if like exists
-  const existingLike = await db
-    .select()
-    .from(postLikes)
-    .where(and(eq(postLikes.userId, user.id), eq(postLikes.postId, postId)))
-    .limit(1);
-
-  let liked = false;
-  if (existingLike.length > 0) {
-    // Unlike
-    await db
-      .delete(postLikes)
-      .where(and(eq(postLikes.userId, user.id), eq(postLikes.postId, postId)));
-    await db
-      .update(communityPosts)
-      .set({
-        likes: sql`GREATEST(0, ${communityPosts.likes} - 1)`,
-      })
-      .where(eq(communityPosts.id, postId));
-    liked = false;
-  } else {
-    // Like (idempotent insert)
-    try {
-      await db.insert(postLikes).values({
-        userId: user.id,
-        postId,
-      });
-      await db
-        .update(communityPosts)
-        .set({
-          likes: sql`${communityPosts.likes} + 1`,
-        })
-        .where(eq(communityPosts.id, postId));
-      liked = true;
-    } catch {
-      // Already liked concurrently
-      liked = true;
-    }
-  }
-
-  const updatedPost = await db
-    .select()
-    .from(communityPosts)
-    .where(eq(communityPosts.id, postId))
-    .limit(1);
-
-  return {
-    likes: updatedPost[0]?.likes ?? 0,
-    userLiked: liked,
-  };
+export async function setPostLike(uid: string, email: string, name: string, postId: number, liked: boolean) {
+  const user = await getOrCreateUser(uid, email, name);
+  return db.transaction(async (tx) => {
+    const [post] = await tx.select().from(communityPosts).where(eq(communityPosts.id, postId)).for('update');
+    if (!post) return null;
+    if (liked) await tx.insert(communityLikes).values({ userId: user.id, postId }).onConflictDoNothing();
+    else await tx.delete(communityLikes).where(and(eq(communityLikes.userId, user.id), eq(communityLikes.postId, postId)));
+    const [count] = await tx.select({ total: sql<number>`count(*)::int` }).from(communityLikes).where(eq(communityLikes.postId, postId));
+    return { likes: post.likes + count.total, likedByMe: liked };
+  });
 }
-
 export async function deleteUserAccountData(uid: string) {
-  const userRows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
-  if (userRows.length === 0) return false;
-  const userId = userRows[0].id;
-  // Cascade delete handles postLikes, userStates, communityPosts via FK delete cascade
-  await db.delete(postLikes).where(eq(postLikes.userId, userId));
-  await db.delete(userStates).where(eq(userStates.userId, userId));
-  await db.delete(communityPosts).where(eq(communityPosts.userId, userId));
-  await db.delete(users).where(eq(users.id, userId));
+  await db.delete(users).where(eq(users.uid, uid));
   return true;
 }

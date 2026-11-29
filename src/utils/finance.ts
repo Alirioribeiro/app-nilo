@@ -1,4 +1,4 @@
-import {
+import type {
   Asset,
   DividendRecord,
   NiloAppState,
@@ -6,7 +6,7 @@ import {
   PrioritizationWeights,
   ValuationSettings,
   ValuationVerdict,
-} from '../types/nilo';
+} from '../types/nilo.ts';
 
 function safeNum(v: unknown, fallback = 0): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -632,8 +632,8 @@ export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string)
   const projectedBalance = totalIncomePlanned - expensesPlanned - aportesPlanned;
   const realizedMovement = totalIncomeRealized - expensesRealized - aportesRealized;
 
-  const salaryBase = netSalary + otherIncome;
-  const salaryCommitmentPct = salaryBase > 0 ? (expensesPlanned / salaryBase) * 100 : 0;
+  const salaryBase = state.payslip.referenceMonth === monthYYYYMM ? netSalary + otherIncome : 0;
+  const salaryCommitmentPct = salaryBase > 0 ? (expensesPlanned / salaryBase) * 100 : null;
 
   const essentialCategories = new Set([
     'Moradia',
@@ -705,19 +705,12 @@ export function calcCompoundInterest(
 export function calcPassiveIncomeCapital(
   targetMonthlyIncome: number,
   annualYieldPct: number
-): { neededCapital: number; annualIncome: number; reachable: boolean } {
+): { neededCapital: number | null; annualIncome: number } {
   const income = safeNonNeg(targetMonthlyIncome, 0);
-  const dy = safeNum(annualYieldPct, 0);
+  const dy = safeNonNeg(annualYieldPct, 0);
   const annualIncome = income * 12;
-  if (dy <= 0) {
-    return {
-      neededCapital: income > 0 ? Number.POSITIVE_INFINITY : 0,
-      annualIncome,
-      reachable: income <= 0,
-    };
-  }
-  const neededCapital = annualIncome / (dy / 100);
-  return { neededCapital, annualIncome, reachable: true };
+  const neededCapital = dy > 0 ? annualIncome / (dy / 100) : annualIncome > 0 ? null : 0;
+  return { neededCapital, annualIncome };
 }
 
 export function calcFinancialIndependence(
@@ -726,13 +719,11 @@ export function calcFinancialIndependence(
   currentEquity: number,
   monthlyAporte: number,
   realAnnualRatePct: number
-): { neededCapital: number; months: number; reachable: boolean } {
+): { neededCapital: number | null; months: number; reachable: boolean } {
   const target = safeNonNeg(targetMonthlyExpense, 0);
-  const swr = safeNum(safeWithdrawalRatePct, 0);
-  if (swr <= 0) {
-    return { neededCapital: target > 0 ? Number.POSITIVE_INFINITY : 0, months: 0, reachable: false };
-  }
-  const neededCapital = (target * 12) / (swr / 100);
+  const swr = safeNonNeg(safeWithdrawalRatePct, 0);
+  const neededCapital = swr > 0 ? (target * 12) / (swr / 100) : target > 0 ? null : 0;
+  if (neededCapital === null) return {neededCapital,months:0,reachable:false};
   const initial = safeNonNeg(currentEquity, 0);
   const aporte = safeNonNeg(monthlyAporte, 0);
 
@@ -740,17 +731,21 @@ export function calcFinancialIndependence(
     return { neededCapital, months: 0, reachable: true };
   }
 
-  const cleanRealAnnual = safeNum(realAnnualRatePct, 0);
-  if (cleanRealAnnual <= 0 && aporte <= 0) {
+  const cleanRealAnnual = Math.max(-99, safeNum(realAnnualRatePct, 0));
+  const realMonthlyRate = Math.pow(1 + cleanRealAnnual / 100, 1 / 12) - 1;
+
+  if (aporte <= 0 && (initial <= 0 || realMonthlyRate <= 0)) {
+    return { neededCapital, months: 0, reachable: false };
+  }
+  if (realMonthlyRate <= 0 && aporte <= 0) {
     return { neededCapital, months: 0, reachable: false };
   }
 
-  const realMonthlyRate = Math.pow(1 + cleanRealAnnual / 100, 1 / 12) - 1;
   let months = 0;
   let acc = initial;
   while (acc < neededCapital && months < 720) {
     const next = acc * (1 + realMonthlyRate) + aporte;
-    if (next <= acc && acc < neededCapital && realMonthlyRate <= 0) {
+    if (next <= acc && acc < neededCapital) {
       return { neededCapital, months: 0, reachable: false };
     }
     acc = next;
@@ -1025,7 +1020,7 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
   if (q.includes('bolso') || q.includes('salário') || q.includes('salario') || q.includes('orçamento') || q.includes('orcamento')) {
     return {
       title: 'Organização Financeira do Mês',
-      answer: `No mês ${currentMonth}, suas receitas previstas somam ${formatBRL(cashflow.totalIncomePlanned)} e despesas previstas totalizam ${formatBRL(cashflow.expensesPlanned)}, resultando em comprometimento salarial de ${formatNumber(cashflow.salaryCommitmentPct, 1)}%. Saldo projetado após aportes previstos (${formatBRL(cashflow.aportesPlanned)}): ${formatBRL(cashflow.projectedBalance)}. Lembre-se que a movimentação registrada não substitui o saldo real do seu banco.`,
+      answer: `No mês ${currentMonth}, suas receitas previstas somam ${formatBRL(cashflow.totalIncomePlanned)} e despesas previstas totalizam ${formatBRL(cashflow.expensesPlanned)}, resultando em comprometimento salarial de ${formatSalaryCommitment(cashflow.salaryCommitmentPct, 1)}. Saldo projetado após aportes previstos (${formatBRL(cashflow.aportesPlanned)}): ${formatBRL(cashflow.projectedBalance)}. Lembre-se que a movimentação registrada não substitui o saldo real do seu banco.`,
       disclaimer,
     };
   }
@@ -1043,80 +1038,14 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
 
   return {
     title: 'Assistente Educativo Nilo (Motor por Regras)',
-    answer: `Posso ajudar você a interpretar sua reserva (${formatNumber(cashflow.emergencyMonths, 1)} meses), orçamento mensal (${formatNumber(cashflow.salaryCommitmentPct, 1)}% comprometido), indicadores fundamentalistas (Graham, Bazin, ROE, ROIC, P/VP), riscos da carteira (${formatBRL(portfolio.totalMarketValue)}) ou funcionamento das calculadoras. Experimente perguntar sobre "reserva", "carteira", "indicadores", "orçamento" ou "riscos".`,
+    answer: `Posso ajudar você a interpretar sua reserva (${formatNumber(cashflow.emergencyMonths, 1)} meses), orçamento mensal (${formatSalaryCommitment(cashflow.salaryCommitmentPct, 1)} comprometido), indicadores fundamentalistas (Graham, Bazin, ROE, ROIC, P/VP), riscos da carteira (${formatBRL(portfolio.totalMarketValue)}) ou funcionamento das calculadoras. Experimente perguntar sobre "reserva", "carteira", "indicadores", "orçamento" ou "riscos".`,
     disclaimer,
   };
 }
 
-export function validatePortfolioSellTransactions(transactions: PortfolioTransaction[]): {
-  valid: boolean;
-  error?: string;
-  offendingTransactionId?: string;
-} {
-  const sorted = [...transactions].sort((a, b) => {
-    const dateCmp = String(a.date ?? '').localeCompare(String(b.date ?? ''));
-    if (dateCmp !== 0) return dateCmp;
-    if (a.type === b.type) return 0;
-    return a.type === 'compra' ? -1 : 1;
-  });
-
-  const holdingMap = new Map<string, number>();
-
-  for (const tx of sorted) {
-    const qty = safeNonNeg(tx.quantity, 0);
-    if (!tx.ticker || qty <= 0) continue;
-    const currentQty = holdingMap.get(tx.ticker) ?? 0;
-
-    if (tx.type === 'compra') {
-      holdingMap.set(tx.ticker, currentQty + qty);
-    } else if (tx.type === 'venda') {
-      if (qty > currentQty + 1e-8) {
-        return {
-          valid: false,
-          error: `Venda de ${qty} unidades de ${tx.ticker} excede o saldo disponível em estoque (${currentQty}) na data ${tx.date}.`,
-          offendingTransactionId: tx.id,
-        };
-      }
-      holdingMap.set(tx.ticker, currentQty - qty);
-    }
-  }
-
-  return { valid: true };
+export function formatSalaryCommitment(value: number | null, decimals=1): string { return value===null ? 'Sem base salarial' : `${formatNumber(value,decimals)}%`; }
+export function validatePortfolioTransactions(transactions: PortfolioTransaction[]): boolean {
+ const balances=new Map<string,number>();
+ const sorted=[...transactions].sort((a,b)=>a.date.localeCompare(b.date)||(a.type===b.type?0:a.type==='compra'?-1:1));
+ for(const tx of sorted){if(!tx.ticker||!Number.isFinite(tx.quantity)||tx.quantity<=0||!Number.isFinite(tx.unitPrice)||tx.unitPrice<=0||!Number.isFinite(tx.costs)||tx.costs<0||!/^\d{4}-\d{2}-\d{2}$/.test(tx.date)||Number.isNaN(Date.parse(tx.date))||new Date(tx.date).toISOString().slice(0,10)!==tx.date)return false;const qty=(balances.get(tx.ticker)??0)+(tx.type==='compra'?tx.quantity:-tx.quantity);if(qty < -1e-8)return false;balances.set(tx.ticker,Math.max(0,qty));}return true;
 }
-
-export function validateBackupState(data: unknown): {
-  valid: boolean;
-  error?: string;
-  state?: NiloAppState;
-} {
-  if (!data || typeof data !== 'object') {
-    return { valid: false, error: 'O backup deve ser um objeto JSON válido.' };
-  }
-  const obj = data as Record<string, unknown>;
-  const stateCandidate = obj.state && typeof obj.state === 'object' ? obj.state : obj;
-
-  const st = stateCandidate as Partial<NiloAppState>;
-  if (!st.assets || !Array.isArray(st.assets)) {
-    return {
-      valid: false,
-      error: 'Estrutura de backup inválida: lista de ativos (assets) ausente ou malformada.',
-    };
-  }
-  if (!st.portfolioTransactions || !Array.isArray(st.portfolioTransactions)) {
-    return {
-      valid: false,
-      error:
-        'Estrutura de backup inválida: lista de transações (portfolioTransactions) ausente ou malformada.',
-    };
-  }
-  if (!st.transactions || !Array.isArray(st.transactions)) {
-    return {
-      valid: false,
-      error:
-        'Estrutura de backup inválida: lista de orçamento (transactions) ausente ou malformada.',
-    };
-  }
-
-  return { valid: true, state: st as NiloAppState };
-}
-

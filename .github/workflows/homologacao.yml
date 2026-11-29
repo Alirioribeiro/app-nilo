@@ -1,0 +1,68 @@
+name: Homologação Nilo
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      yahoo_ao_vivo:
+        description: 'Verificar cotação real via Yahoo Finance (depende de rede)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nilo
+          POSTGRES_PASSWORD: nilo_test_only
+          POSTGRES_DB: nilo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nilo -d nilo_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://nilo:nilo_test_only@127.0.0.1:5432/nilo_test
+      NILO_TEST_DB: '1'
+      FIREBASE_PROJECT_ID: demo-nilo
+      VITE_FIREBASE_PROJECT_ID: demo-nilo
+      VITE_FIREBASE_API_KEY: fake-emulator-key
+      VITE_FIREBASE_APP_ID: '1:123:web:123'
+      VITE_FIREBASE_AUTH_DOMAIN: demo-nilo.firebaseapp.com
+      NILO_TOOLS_DIR: ${{ runner.temp }}/nilo-tools
+      NILO_TEST_LIVE_QUOTES: ${{ inputs.yahoo_ao_vivo }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Instalação reproduzível
+        run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: node scripts/test-avatar-assets.mjs
+      - run: npm run build
+      - run: npm run db:push
+      - run: npm run test:db
+      - name: Ferramentas de homologação isoladas
+        run: npm install --prefix "$NILO_TOOLS_DIR" --no-audit --no-fund firebase-tools playwright
+      - name: Instalar Chromium de teste
+        run: |
+          "$NILO_TOOLS_DIR/node_modules/.bin/playwright" install --with-deps chromium
+      - name: API e navegador com Firebase Emulator
+        run: |
+          "$NILO_TOOLS_DIR/node_modules/.bin/firebase" emulators:exec --only auth --project demo-nilo "bash scripts/test-api-ci.sh"
+      - name: Diagnóstico
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostico-nilo
+          path: |
+            /tmp/nilo-test-server.log
+            /tmp/nilo-browser-failure.png
+          if-no-files-found: ignore

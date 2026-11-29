@@ -9,7 +9,7 @@ if ('caches' in window) {
     .then((keys) =>
       Promise.all(
         keys
-          .filter((k) => k === 'nilo-static-v1' || k === 'nilo-static-v2' || k === 'nilo-static-v3')
+          .filter((k) => k === 'nilo-static-v1' || k === 'nilo-static-v2' || k === 'nilo-static-v3' || k === 'nilo-community-cache')
           .map((k) => caches.delete(k))
       )
     )

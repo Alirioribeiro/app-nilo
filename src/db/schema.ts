@@ -1,11 +1,11 @@
 import {
   integer,
+  primaryKey,
   jsonb,
   pgTable,
   serial,
   text,
   timestamp,
-  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
@@ -23,8 +23,8 @@ export const userStates = pgTable('user_states', {
     .notNull()
     .unique()
     .references(() => users.id, { onDelete: 'cascade' }),
+  version: integer('version').default(1).notNull(),
   stateJson: jsonb('state_json').notNull(),
-  stateVersion: integer('state_version').default(1).notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -41,24 +41,12 @@ export const communityPosts = pgTable('community_posts', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
-export const postLikes = pgTable(
-  'post_likes',
-  {
-    id: serial('id').primaryKey(),
-    userId: integer('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    postId: integer('post_id')
-      .notNull()
-      .references(() => communityPosts.id, { onDelete: 'cascade' }),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (t) => ({
-    userPostUnique: uniqueIndex('user_post_unique_idx').on(t.userId, t.postId),
-  })
-);
-
 export type DbUser = typeof users.$inferSelect;
 export type DbUserState = typeof userStates.$inferSelect;
 export type DbCommunityPost = typeof communityPosts.$inferSelect;
-export type DbPostLike = typeof postLikes.$inferSelect;
+
+// Existing community_posts.likes remains the historical baseline.
+export const communityLikes = pgTable('community_likes', {
+  userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  postId: integer('post_id').notNull().references(() => communityPosts.id, { onDelete: 'cascade' }),
+}, (t) => [primaryKey({ columns: [t.userId, t.postId] })]);

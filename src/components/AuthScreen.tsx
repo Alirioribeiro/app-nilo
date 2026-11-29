@@ -11,7 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { NiloMascotLogo } from './MascotAvatarSVG';
+import { NiloMascotLogo } from './AvatarPortrait';
 
 interface AuthScreenProps {
   open: boolean;
@@ -101,6 +101,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
+          {authUser && authError && <p role="alert" className="text-red-600 text-xs px-4">{authError}</p>}
           {authUser ? (
             <div className="space-y-3">
               <div className="rounded-[20px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 space-y-2 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
