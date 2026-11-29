@@ -34,13 +34,13 @@ jobs:
       VITE_FIREBASE_API_KEY: fake-emulator-key
       VITE_FIREBASE_APP_ID: '1:123:web:123'
       VITE_FIREBASE_AUTH_DOMAIN: demo-nilo.firebaseapp.com
-      NILO_TOOLS_DIR: ${{ runner.temp }}/nilo-tools
+      NILO_TOOLS_DIR: /tmp/nilo-tools
       NILO_TEST_LIVE_QUOTES: ${{ inputs.yahoo_ao_vivo }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
       - name: Instalação reproduzível
         run: npm ci
       - run: npm run lint
