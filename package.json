@@ -48,5 +48,19 @@
   },
   "engines": {
     "node": ">=22.18.0"
+  },
+  "overrides": {
+    "@firebase/firestore": {
+      "@grpc/grpc-js": "1.13.6"
+    },
+    "@esbuild-kit/core-utils": {
+      "esbuild": "0.25.12"
+    },
+    "workbox-build": {
+      "glob": "14.0.2"
+    },
+    "glob": {
+      "minimatch": "11.0.1"
+    }
   }
 }
