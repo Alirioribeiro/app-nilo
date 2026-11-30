@@ -1,0 +1,1503 @@
+diff --git a/index.html b/index.html
+index 7fcce97..0af6e17 100644
+--- a/index.html
++++ b/index.html
+@@ -9,7 +9,7 @@
+     <meta property="og:description" content="Organize seu dinheiro, invista com estratégia e acompanhe seu patrimônio com inteligência." />
+     <meta property="og:type" content="website" />
+     <meta name="twitter:card" content="summary_large_image" />
+-    <meta name="theme-color" content="#0F4C81" />
++    <meta name="theme-color" content="#03454F" />
+     <meta name="mobile-web-app-capable" content="yes" />
+     <meta name="apple-mobile-web-app-capable" content="yes" />
+     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+@@ -21,7 +21,7 @@
+     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+   </head>
+-  <body class="antialiased bg-[#F8FAFC] text-[#0F172A] selection:bg-[#4F46E5]/15 selection:text-[#0F4C81]">
++  <body class="antialiased bg-[#F5F7F8] text-[#102F38] selection:bg-[#007E89]/15 selection:text-[#03454F]">
+     <div id="root"></div>
+     <script type="module" src="/src/main.tsx"></script>
+   </body>
+diff --git a/scripts/test-api-ci.sh b/scripts/test-api-ci.sh
+index 560555c..cd36465 100644
+--- a/scripts/test-api-ci.sh
++++ b/scripts/test-api-ci.sh
+@@ -18,6 +18,7 @@ done
+ curl -fsS "$NILO_API_URL/api/health" >/dev/null
+ node --experimental-strip-types scripts/test-api.ts
+ node scripts/test-browser.mjs
++node scripts/test-ui.mjs
+ 
+ if [[ "${NILO_TEST_LIVE_QUOTES:-false}" == "true" ]]; then
+   node scripts/test-market.mjs
+diff --git a/scripts/test-ui.mjs b/scripts/test-ui.mjs
+new file mode 100644
+index 0000000..cecbecf
+--- /dev/null
++++ b/scripts/test-ui.mjs
+@@ -0,0 +1,32 @@
++import assert from 'node:assert/strict';
++import { createRequire } from 'node:module';
++import { resolve } from 'node:path';
++if (process.env.NILO_TEST_DB !== '1' || process.env.FIREBASE_PROJECT_ID !== 'demo-nilo') throw new Error('Somente ambiente de testes isolado.');
++const require = createRequire(resolve(process.env.NILO_TOOLS_DIR, 'package.json'));
++const { chromium } = require('playwright');
++const browser = await chromium.launch({headless:true});
++const base = process.env.NILO_API_URL ?? 'http://127.0.0.1:3100';
++try {
++ for (const [width,height] of [[360,800],[390,844],[1024,768],[1440,900]]) {
++  const context = await browser.newContext({viewport:{width,height},colorScheme:'dark',reducedMotion:'reduce',serviceWorkers:'block'});
++  try {
++   const p = await context.newPage(); const errors=[]; p.on('pageerror',e=>errors.push(e.message));
++   await p.goto(base); await p.locator('.nilo-home-hero').waitFor();
++   assert.equal(await p.locator('html').evaluate(el=>getComputedStyle(el).colorScheme),'light');
++   assert.equal(await p.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(245, 247, 248)');
++   if (width < 1280) {
++    await p.getByRole('navigation',{name:'Navegação principal'}).getByRole('button',{name:'Conecta',exact:true}).click();
++   } else {
++    const n=p.getByRole('navigation',{name:'Navegação superior do site'});await n.getByRole('button',{name:'Conecta',exact:true}).hover();await n.getByRole('button',{name:/Feed da Comunidade/}).click();
++    const rows=await p.locator('.nilo-ticker > button').evaluateAll(els=>({labels:els.map(e=>e.textContent),rows:els.map(e=>Math.round(e.getBoundingClientRect().top))}));
++    assert.equal(new Set(rows.labels).size,rows.labels.length,'Faixa de cotação duplicada');assert.equal(new Set(rows.rows).size,1,'Faixa deve ter uma linha');
++   }
++   await p.getByRole('heading',{name:'Conecta',exact:true}).waitFor();
++   const tabs=p.locator('.nilo-scroll-tabs').first(); const academy=tabs.getByRole('button',{name:'Academia',exact:true});await academy.scrollIntoViewIfNeeded();await academy.click();assert.equal(await academy.getAttribute('aria-pressed'),'true');
++   assert.equal(await tabs.evaluate(el=>getComputedStyle(el).overflowX),'auto');
++   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Página com overflow horizontal');
++   const back=p.getByRole('button',{name:'Voltar',exact:true});await back.waitFor();const r=await back.boundingBox();assert.ok(r.width>=43 && r.height>=43);await back.click();await p.locator('.nilo-home-hero').waitFor();
++   assert.deepEqual(errors,[]); console.log(`Interface ${width}x${height}: tema único, navegação, Academia e retorno OK`);
++  } finally {await context.close();}
++ }
++} finally {await browser.close();}
+diff --git a/server.ts b/server.ts
+index b4cdd0c..8cfb07f 100644
+--- a/server.ts
++++ b/server.ts
+@@ -32,6 +32,7 @@ const FORBIDDEN_POST_PATTERNS = [
+ 
+ interface LiveQuoteResult {
+   ticker: string;
++  logoUrl?: string;
+   name: string;
+   price: number;
+   dayChangePct: number;
+@@ -96,6 +97,7 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
+               regularMarketTime?: number;
+               shortName?: string;
+               longName?: string;
++              logoUrl?: string;
+             };
+             timestamp?: number[];
+             indicators?: {
+@@ -131,6 +133,7 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
+ 
+       const quoteData: LiveQuoteResult = {
+         ticker: clean,
++        logoUrl: typeof meta.logoUrl === 'string' && /^https:\/\//i.test(meta.logoUrl) ? meta.logoUrl : undefined,
+         name: (meta.shortName || meta.longName || clean).trim(),
+         price,
+         dayChangePct: Number(rawPct.toFixed(2)),
+diff --git a/src/App.tsx b/src/App.tsx
+index d4f42d4..81710c3 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -34,7 +34,7 @@ import { useAccountState } from './services/accountState';
+ import { validateState, freshAccount } from './utils/stateValidation';
+ import { OfflineBanner } from './components/PWAInstallButton';
+ 
+-type Quote = Pick<Asset,'price'|'dayChangePct'|'source'|'updatedAt'> & {historyPoints?: Asset['historyPoints']};
++type Quote = Pick<Asset,'price'|'dayChangePct'|'source'|'updatedAt'|'logoUrl'> & {historyPoints?: Asset['historyPoints']};
+ const QUOTE_KEY='nilo_market_quotes_v2';
+ function loadQuotes(): Record<string,Quote> { try { return JSON.parse(localStorage.getItem(QUOTE_KEY)??'{}') || {}; } catch { return {}; } }
+ 
+@@ -46,7 +46,7 @@ export default function App() {
+   const remotePosts=feed.owner===owner?feed.posts:[];
+   const setRemotePosts=(action:CommunityPost[]|((p:CommunityPost[])=>CommunityPost[]))=>setFeed(prev=>({owner,posts:typeof action==='function'?action(prev.owner===owner?prev.posts:[]):action}));
+   const [likesBusy,setLikesBusy]=useState<string[]>([]);
+-  const state = {...accountState,assets:accountState.assets.map(a=>{const q=quoteCache[a.ticker];return q&&a.assetClass!=='Renda Fixa'?{...a,price:q.price,dayChangePct:q.dayChangePct,source:q.source,updatedAt:q.updatedAt,historyPoints:q.historyPoints?.length?q.historyPoints:a.historyPoints,isIntegrated:true}:a;}),posts:[...remotePosts.map(p=>{const local=accountState.posts.find(x=>x.id===p.id);return local?{...p,comments:[...p.comments,...local.comments],reported:local.reported}:p;}),...accountState.posts.filter(p=>!p.id.startsWith('db_'))]};
++  const state = {...accountState,assets:accountState.assets.map(a=>{const q=quoteCache[a.ticker];return q&&a.assetClass!=='Renda Fixa'?{...a,price:q.price,dayChangePct:q.dayChangePct,source:q.source,updatedAt:q.updatedAt,logoUrl:q.logoUrl,historyPoints:q.historyPoints?.length?q.historyPoints:a.historyPoints,isIntegrated:true}:a;}),posts:[...remotePosts.map(p=>{const local=accountState.posts.find(x=>x.id===p.id);return local?{...p,comments:[...p.comments,...local.comments],reported:local.reported}:p;}),...accountState.posts.filter(p=>!p.id.startsWith('db_'))]};
+   const updateQuotes=(quotes:Record<string,Quote>)=>setQuoteCache(prev=>{const next={...prev,...quotes};try{localStorage.setItem(QUOTE_KEY,JSON.stringify(next));}catch{}return next;});
+   const [activeTab, setActiveTab] = useState<MainTab>('inicio');
+   const [bolsoSubTab, setBolsoSubTab] = useState<BolsoSubTab>('visao');
+@@ -91,6 +91,7 @@ export default function App() {
+             dayChangePct: number;
+             updatedAt: string;
+             source: string;
++            logoUrl?: string;
+             historyPoints?: { label: string; value: number }[];
+           }
+         >;
+@@ -128,6 +129,7 @@ export default function App() {
+             dayChangePct: number;
+             updatedAt: string;
+             source: string;
++            logoUrl?: string;
+             historyPoints?: { label: string; value: number }[];
+           }
+         >;
+@@ -193,8 +195,8 @@ export default function App() {
+ 
+   // Sync Tailwind dark class
+   useEffect(() => {
+-    document.documentElement.classList.toggle('dark', state.theme === 'dark');
+-  }, [state.theme]);
++    document.documentElement.classList.remove('dark');
++  }, []);
+ 
+   const unreadNotifications = state.notifications.filter((n) => !n.read).length;
+   const levelInfo = getLevelInfo(state.gamification.xp);
+@@ -244,6 +246,10 @@ export default function App() {
+       };
+       return { canBack: true, title: labels[menuSubView], goBack: () => setMenuSubView('hub') };
+     }
++    if (activeTab !== 'inicio') {
++      const labels = { bolso: 'Bolso', investir: 'Investir', conecta: 'Conecta', menu: 'Ferramentas' };
++      return { canBack: true, title: labels[activeTab], goBack: () => navigateToTab('inicio') };
++    }
+     return { canBack: false, title: undefined, goBack: () => {} };
+   })();
+ 
+@@ -584,7 +590,7 @@ export default function App() {
+         activeTab={activeTab}
+         onSelectTab={(t, sub) => navigateToTab(t, sub)}
+         canGoBack={subviewContext.canBack}
+-        onGoBack={subviewContext.goBack}
++        onGoBack={() => { subviewContext.goBack(); window.scrollTo(0, 0); }}
+         subviewTitle={subviewContext.title}
+         unreadNotifications={unreadNotifications}
+         onOpenNotifications={() => setNotificationsOpen(true)}
+@@ -594,13 +600,6 @@ export default function App() {
+         onToggleHideValues={() =>
+           setState((prev) => ({ ...prev, hideValues: !prev.hideValues }))
+         }
+-        theme={state.theme}
+-        onToggleTheme={() =>
+-          setState((prev) => ({
+-            ...prev,
+-            theme: prev.theme === 'light' ? 'dark' : 'light',
+-          }))
+-        }
+         isAuthenticated={Boolean(firebaseUser)}
+         onOpenAuth={() => setAuthModalOpen(true)}
+         userName={state.profile.name}
+@@ -623,8 +622,8 @@ export default function App() {
+       />
+ 
+       <div className="flex-1 flex max-w-[1360px] w-full mx-auto">
+-        <main key={owner}
+-          className={`flex-1 min-w-0 pb-24 lg:py-6 lg:pb-12 lg:px-8 ${
++        <main key={`${owner}:${activeTab}`} data-page={activeTab}
++          className={`nilo-page-enter flex-1 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] lg:pt-6 xl:pb-12 lg:px-8 ${
+             activeTab === 'inicio' ? 'px-0 pt-0' : 'px-4 py-4'
+           }`}
+         >
+@@ -751,7 +750,6 @@ export default function App() {
+                 }))
+               }
+               onUpdateProfile={(profile) => setState((prev) => ({ ...prev, profile }))}
+-              onSetTheme={(theme) => setState((prev) => ({ ...prev, theme }))}
+               onAddOtherAsset={(item: Omit<OtherAssetItem, 'id'>) =>
+                 setState((prev) => ({
+                   ...prev,
+diff --git a/src/components/AssetLogo.tsx b/src/components/AssetLogo.tsx
+new file mode 100644
+index 0000000..2a9303e
+--- /dev/null
++++ b/src/components/AssetLogo.tsx
+@@ -0,0 +1,13 @@
++import { useState } from 'react';
++import type { Asset } from '../types/nilo';
++
++export function AssetLogo({ asset }: { asset: Pick<Asset, 'ticker' | 'name' | 'logoUrl'> }) {
++  const [failedUrl, setFailedUrl] = useState('');
++  const url = asset.logoUrl && /^https:\/\//i.test(asset.logoUrl) ? asset.logoUrl : '';
++  const letters = asset.ticker.replace(/[^A-Z]/g, '').slice(0, 2) || asset.name.slice(0, 2).toUpperCase();
++  const colors = ['#03454F', '#176B73', '#344B76', '#5B4772', '#35634D'];
++  const color = colors[Array.from(asset.ticker).reduce((n, c) => n + c.charCodeAt(0), 0) % colors.length];
++  return <span aria-hidden="true" className="w-11 h-11 rounded-xl shrink-0 inline-flex items-center justify-center overflow-hidden text-white font-bold text-sm" style={{ background: color }}>
++    {url && url !== failedUrl ? <img src={url} alt="" loading="lazy" referrerPolicy="no-referrer" className="w-full h-full object-contain bg-white" onError={() => setFailedUrl(url)} /> : letters}
++  </span>;
++}
+diff --git a/src/components/AuthScreen.tsx b/src/components/AuthScreen.tsx
+index 9483ea6..277328c 100644
+--- a/src/components/AuthScreen.tsx
++++ b/src/components/AuthScreen.tsx
+@@ -1,16 +1,16 @@
+ import React, { useState } from 'react';
+ import {
+-  CheckCircle2,
+-  Cloud,
+-  Download,
+-  Lock,
+-  LogIn,
+-  LogOut,
+-  ShieldCheck,
+-  Smartphone,
+-  Trash2,
+-  X,
+-} from 'lucide-react';
++  IoCheckmarkCircleOutline as CheckCircle2,
++  IoCloudOutline as Cloud,
++  IoDownloadOutline as Download,
++  IoLockClosedOutline as Lock,
++  IoLogInOutline as LogIn,
++  IoLogOutOutline as LogOut,
++  IoShieldCheckmarkOutline as ShieldCheck,
++  IoPhonePortraitOutline as Smartphone,
++  IoTrashOutline as Trash2,
++  IoCloseOutline as X,
++} from 'react-icons/io5';
+ import { NiloMascotLogo } from './AvatarPortrait';
+ 
+ interface AuthScreenProps {
+diff --git a/src/components/Avatar3DViewer.tsx b/src/components/Avatar3DViewer.tsx
+index bf454ed..4d2a0d7 100644
+--- a/src/components/Avatar3DViewer.tsx
++++ b/src/components/Avatar3DViewer.tsx
+@@ -1,5 +1,7 @@
+ import React from 'react';
+-import { Sparkles } from 'lucide-react';
++import {
++  IoSparklesOutline as Sparkles,
++} from 'react-icons/io5';
+ import type { EquippedAvatar } from '../types/nilo';
+ import { AVATAR_LAYERS, hasAvatarArt } from '../data/avatarAssets';
+ import { AvatarPortrait, AvatarItemThumbnail } from './AvatarPortrait';
+diff --git a/src/components/BolsoView.tsx b/src/components/BolsoView.tsx
+index 2607f13..ea8095b 100644
+--- a/src/components/BolsoView.tsx
++++ b/src/components/BolsoView.tsx
+@@ -1,30 +1,31 @@
++import { IoPieChartOutline, IoReceiptOutline, IoFlagOutline, IoWalletOutline, IoCardOutline } from 'react-icons/io5';
+ import { formatSalaryCommitment } from '../utils/finance';
+ import React, { useEffect, useMemo, useState } from 'react';
+ import {
+-  AlertTriangle,
+-  ArrowDown,
+-  ArrowUp,
+-  Car,
+-  CheckCircle2,
+-  Clock,
+-  CreditCard,
+-  DollarSign,
+-  Edit3,
+-  GraduationCap,
+-  HeartPulse,
+-  Home,
+-  MoreHorizontal,
+-  PiggyBank,
+-  Plus,
+-  Repeat,
+-  ShieldCheck,
+-  Sparkles,
+-  Target,
+-  Trash2,
+-  TrendingUp,
+-  Utensils,
+-  Wallet,
+-} from 'lucide-react';
++  IoWarningOutline as AlertTriangle,
++  IoArrowDownOutline as ArrowDown,
++  IoArrowUpOutline as ArrowUp,
++  IoCarOutline as Car,
++  IoCheckmarkCircleOutline as CheckCircle2,
++  IoTimeOutline as Clock,
++  IoCardOutline as CreditCard,
++  IoCashOutline as DollarSign,
++  IoPencilOutline as Edit3,
++  IoSchoolOutline as GraduationCap,
++  IoPulseOutline as HeartPulse,
++  IoHomeOutline as Home,
++  IoEllipsisHorizontalOutline as MoreHorizontal,
++  IoWalletOutline as PiggyBank,
++  IoAddOutline as Plus,
++  IoRepeatOutline as Repeat,
++  IoShieldCheckmarkOutline as ShieldCheck,
++  IoSparklesOutline as Sparkles,
++  IoLocateOutline as Target,
++  IoTrashOutline as Trash2,
++  IoTrendingUpOutline as TrendingUp,
++  IoRestaurantOutline as Utensils,
++  IoWalletOutline as Wallet,
++} from 'react-icons/io5';
+ import {
+   BudgetConfig,
+   ExpenseCategory,
+@@ -402,7 +403,7 @@ export const BolsoView: React.FC<BolsoViewProps> = ({
+       {/* Cabeçalho Bolso limpo estilo Nubank × Nilo */}
+       <div className="flex flex-wrap items-center justify-between gap-3">
+         <div>
+-          <h1 className="font-display text-2xl font-extrabold text-[#03454F] dark:text-white leading-tight">
++          <h1 className="font-display nilo-page-title">
+             {subTab === 'metas'
+               ? 'Planejamento'
+               : subTab === 'visao'
+@@ -420,20 +421,16 @@ export const BolsoView: React.FC<BolsoViewProps> = ({
+       </div>
+ 
+       {/* Sub-navegação limpa */}
+-      <div className="p-1 rounded-2xl bg-[#EEF6F7] dark:bg-[#032930] border border-[#E2EFF0] dark:border-[#0E4A54] grid grid-cols-5 sm:flex lg:bg-transparent lg:dark:bg-transparent lg:border-0 lg:p-0 lg:flex-wrap items-center gap-1 lg:gap-2">
++      <div className="nilo-scroll-tabs" aria-label="Seções">
+         {subTabs.map((t) => (
+           <button
+             key={t.id}
+             type="button"
+             onClick={() => onChangeSubTab(t.id)}
+-            className={`min-h-[48px] sm:min-h-[38px] sm:flex-1 lg:flex-initial px-1 sm:px-3 lg:px-4 py-1.5 lg:py-2 rounded-xl lg:rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap truncate transition-all ${
+-              subTab === t.id
+-                ? 'bg-[#007E89] text-white dark:bg-[#00B8BD] dark:text-[#022A31] shadow-xs'
+-                : 'text-[#4E6F75] dark:text-[#9DE2E8] hover:bg-white/70 dark:hover:bg-[#05363F] lg:bg-white lg:dark:bg-[#052E36] lg:border lg:border-[#E2EFF0] lg:dark:border-[#0E4A54]'
+-            }`}
++            aria-pressed={subTab === t.id}
+           >
+-            <span className="sm:hidden">{t.shortLabel}</span>
+-            <span className="hidden sm:inline">{t.label}</span>
++            {t.id === 'visao' ? <IoPieChartOutline className="w-4 h-4" /> : t.id === 'lancamentos' ? <IoReceiptOutline className="w-4 h-4" /> : t.id === 'metas' ? <IoFlagOutline className="w-4 h-4" /> : t.id === 'orcamento' ? <IoWalletOutline className="w-4 h-4" /> : <IoCardOutline className="w-4 h-4" />}
++            <span>{t.label}</span>
+           </button>
+         ))}
+       </div>
+diff --git a/src/components/CalculatorsPanel.tsx b/src/components/CalculatorsPanel.tsx
+index 199cc66..5ab9af6 100644
+--- a/src/components/CalculatorsPanel.tsx
++++ b/src/components/CalculatorsPanel.tsx
+@@ -1,5 +1,7 @@
+ import React, { useState } from 'react';
+-import { Calculator } from 'lucide-react';
++import {
++  IoCalculatorOutline as Calculator,
++} from 'react-icons/io5';
+ import {
+   calcAnnualDividends,
+   calcBazinCeilingPrice,
+diff --git a/src/components/ConectaView.tsx b/src/components/ConectaView.tsx
+index bf4f0d7..7aaf7a1 100644
+--- a/src/components/ConectaView.tsx
++++ b/src/components/ConectaView.tsx
+@@ -1,21 +1,21 @@
+ import React, { useMemo, useState } from 'react';
+ import {
+-  Award,
+-  BarChart2,
+-  BookOpen,
+-  Bot,
+-  CheckCircle2,
+-  Coins,
+-  Flag,
+-  Heart,
+-  Lock,
+-  MessageSquare,
+-  Send,
+-  ShieldAlert,
+-  Sparkles,
+-  Trophy,
+-  UserX,
+-} from 'lucide-react';
++  IoRibbonOutline as Award,
++  IoBarChartOutline as BarChart2,
++  IoBookOutline as BookOpen,
++  IoHardwareChipOutline as Bot,
++  IoCheckmarkCircleOutline as CheckCircle2,
++  IoCashOutline as Coins,
++  IoFlagOutline as Flag,
++  IoHeartOutline as Heart,
++  IoLockClosedOutline as Lock,
++  IoChatbubbleOutline as MessageSquare,
++  IoSendOutline as Send,
++  IoWarningOutline as ShieldAlert,
++  IoSparklesOutline as Sparkles,
++  IoTrophyOutline as Trophy,
++  IoPersonRemoveOutline as UserX,
++} from 'react-icons/io5';
+ import { ACADEMY_MODULES, EDUCATIONAL_CHALLENGES } from '../data/initialState';
+ import { AcademyLesson, MainTab, NiloAppState } from '../types/nilo';
+ import {
+@@ -155,7 +155,7 @@ export const ConectaView: React.FC<ConectaViewProps> = ({
+     <div className="space-y-4">
+       <div className="flex items-center justify-between gap-3">
+         <div>
+-          <h1 className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-[#03454F] dark:text-white leading-tight">
++          <h1 className="font-display nilo-page-title">
+             Conecta
+           </h1>
+           <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE] mt-0.5">
+@@ -165,7 +165,7 @@ export const ConectaView: React.FC<ConectaViewProps> = ({
+       </div>
+ 
+       {/* Sub-abas: segmentada no mobile e pills no desktop */}
+-      <div className="p-1 rounded-full bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] grid grid-cols-4 lg:flex lg:flex-wrap lg:bg-transparent lg:dark:bg-transparent lg:border-0 lg:p-0 items-center gap-1 lg:gap-2">
++      <div className="nilo-scroll-tabs" aria-label="Seções">
+         {(
+           [
+             ['feed', 'Comunidade', 'Feed'],
+@@ -178,14 +178,10 @@ export const ConectaView: React.FC<ConectaViewProps> = ({
+             key={id}
+             type="button"
+             onClick={() => onChangeSubTab(id)}
+-            className={`min-h-[48px] sm:min-h-[38px] lg:flex-initial px-1 sm:px-3 lg:px-4 py-1.5 lg:py-2 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap truncate transition-all ${
+-              subTab === id
+-                ? 'bg-[#007E89] text-white dark:bg-[#00B8BD] dark:text-[#022A31] shadow-xs'
+-                : 'text-[#4E6F75] dark:text-[#9DE2E8] hover:bg-white/70 dark:hover:bg-[#052E36] lg:bg-white lg:dark:bg-[#052E36] lg:border lg:border-[#E2EFF0] lg:dark:border-[#0E4A54]'
+-            }`}
++            aria-pressed={subTab === id}
+           >
+-            <span className="sm:hidden">{shortLabel}</span>
+-            <span className="hidden sm:inline">{label}</span>
++            {id === 'feed' ? <MessageSquare className="w-4 h-4" /> : id === 'carteiras' ? <BarChart2 className="w-4 h-4" /> : id === 'jornada' ? <Trophy className="w-4 h-4" /> : <BookOpen className="w-4 h-4" />}
++            <span>{label}</span>
+           </button>
+         ))}
+       </div>
+@@ -316,7 +312,7 @@ export const ConectaView: React.FC<ConectaViewProps> = ({
+                         title="Denunciar conteúdo"
+                         aria-label="Denunciar publicação"
+                       >
+-                        <Flag className="w-4 h-4" />
++                        <span className="flex flex-col items-center gap-0.5"><Flag className="w-4 h-4" /><span className="text-[10px]">Denunciar</span></span>
+                       </button>
+                       <button
+                         type="button"
+@@ -325,7 +321,7 @@ export const ConectaView: React.FC<ConectaViewProps> = ({
+                         title="Bloquear autor"
+                         aria-label="Bloquear autor"
+                       >
+-                        <UserX className="w-4 h-4" />
++                        <span className="flex flex-col items-center gap-0.5"><UserX className="w-4 h-4" /><span className="text-[10px]">Bloquear</span></span>
+                       </button>
+                     </div>
+                   )}
+diff --git a/src/components/HeaderAndNav.tsx b/src/components/HeaderAndNav.tsx
+index 64b5c1d..f9040fe 100644
+--- a/src/components/HeaderAndNav.tsx
++++ b/src/components/HeaderAndNav.tsx
+@@ -1,26 +1,24 @@
+ import React, { useEffect, useRef, useState } from 'react';
+ import {
+-  ArrowLeft,
+-  Bell,
+-  Bot,
+-  ChevronDown,
+-  Coins,
+-  Eye,
+-  EyeOff,
+-  Home,
+-  LayoutGrid,
+-  Menu as MenuIcon,
+-  Moon,
+-  Search,
+-  Sun,
+-  TrendingUp,
+-  Trophy,
+-  User,
+-  Users,
+-  Wallet,
+-  X,
+-} from 'lucide-react';
+-import { Asset, MainTab, ThemeMode } from '../types/nilo';
++  IoChevronBackOutline,
++  IoNotificationsOutline as Bell,
++  IoHardwareChipOutline as Bot,
++  IoChevronDownOutline as ChevronDown,
++  IoCashOutline as Coins,
++  IoEyeOutline as Eye,
++  IoEyeOffOutline as EyeOff,
++  IoHomeOutline as Home,
++  IoGridOutline as LayoutGrid,
++  IoMenuOutline as MenuIcon,
++  IoSearchOutline as Search,
++  IoTrendingUpOutline as TrendingUp,
++  IoTrophyOutline as Trophy,
++  IoPersonOutline as User,
++  IoPeopleOutline as Users,
++  IoWalletOutline as Wallet,
++  IoCloseOutline as X,
++} from 'react-icons/io5';
++import { Asset, MainTab } from '../types/nilo';
+ import { formatBRL, formatPercent } from '../utils/finance';
+ import { NiloMascotLogo } from './AvatarPortrait';
+ import { PWAInstallButton } from './PWAInstallButton';
+@@ -38,8 +36,6 @@ interface HeaderProps {
+   onOpenAssistant: () => void;
+   hideValues: boolean;
+   onToggleHideValues: () => void;
+-  theme: ThemeMode;
+-  onToggleTheme: () => void;
+   isAuthenticated?: boolean;
+   userName: string;
+   level: number;
+@@ -63,7 +59,7 @@ const DESKTOP_MENUS: TopNavMenuConfig[] = [
+       { label: 'Visão Geral', sub: 'visao', desc: 'Resumo do mês e fluxo de caixa' },
+       { label: 'Lançamentos', sub: 'lancamentos', desc: 'Receitas, despesas e contas' },
+       { label: 'Orçamento', sub: 'orcamento', desc: 'Limites por categoria' },
+-      { label: 'Salário e Holerite', sub: 'salario', desc: 'INSS, IRRF e salário líquido' },
++      { label: 'Salário e Holerite', sub: 'holerite', desc: 'INSS, IRRF e salário líquido' },
+       { label: 'Metas e Reserva', sub: 'metas', desc: 'Objetivos e reserva de emergência' },
+     ],
+   },
+@@ -117,8 +113,6 @@ export const TopHeader: React.FC<HeaderProps> = ({
+   onOpenAssistant,
+   hideValues,
+   onToggleHideValues,
+-  theme,
+-  onToggleTheme,
+   isAuthenticated = false,
+   userName,
+   level,
+@@ -126,6 +120,12 @@ export const TopHeader: React.FC<HeaderProps> = ({
+   assets,
+   onSelectAsset,
+ }) => {
++  const [compactTitle, setCompactTitle] = useState(false);
++  useEffect(() => {
++    const update = () => setCompactTitle(window.scrollY > 72);
++    update(); window.addEventListener('scroll', update, { passive: true });
++    return () => window.removeEventListener('scroll', update);
++  }, []);
+   const [openDropdown, setOpenDropdown] = useState<MainTab | null>(null);
+   const [searchOpen, setSearchOpen] = useState(false);
+   const [searchQuery, setSearchQuery] = useState('');
+@@ -167,21 +167,21 @@ export const TopHeader: React.FC<HeaderProps> = ({
+   return (
+     <header
+       ref={navRef}
+-      className={`sticky top-0 z-40 h-14 lg:h-16 bg-white/95 dark:bg-[#03262D]/95 backdrop-blur-md text-[#03454F] dark:text-white border-b border-[#E2EFF0] dark:border-[#0E4A54] ${
+-        activeTab === 'inicio' ? 'hidden lg:block' : ''
++      className={`sticky top-0 z-40 h-14 xl:h-16 bg-white/95 dark:bg-[#03262D]/95 backdrop-blur-md text-[#03454F] dark:text-white border-b border-[#E2EFF0] dark:border-[#0E4A54] ${
++        activeTab === 'inicio' ? 'hidden xl:block' : ''
+       }`}
+     >
+-      <div className="max-w-[1360px] mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-3">
++      <div className="max-w-[1360px] mx-auto h-full px-4 xl:px-8 flex items-center justify-between gap-3">
+         {/* Esquerda: Logo + Botão voltar mobile */}
+         <div className="flex items-center gap-2 min-w-0 shrink-0">
+           {canGoBack ? (
+             <button
+               type="button"
+               onClick={onGoBack}
+-              className="lg:hidden min-w-[48px] min-h-[48px] -ml-1 flex items-center justify-center rounded-full bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-white hover:bg-[#E7F4F5] dark:hover:bg-[#084A56] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B8BD]"
+-              aria-label="Voltar"
++              className="nilo-back"
++              aria-label="Voltar" title="Voltar"
+             >
+-              <ArrowLeft className="w-5 h-5" />
++              <IoChevronBackOutline aria-hidden="true" className="w-5 h-5" /><span className="text-[10px] font-semibold leading-none">Voltar</span>
+             </button>
+           ) : null}
+ 
+@@ -197,11 +197,11 @@ export const TopHeader: React.FC<HeaderProps> = ({
+               <NiloMascotLogo size={28} className="shrink-0" />
+             </span>
+             <div className="flex items-center gap-2 min-w-0">
+-              <span className="font-display text-lg lg:text-xl font-extrabold tracking-tight text-[#043840] dark:text-white whitespace-nowrap shrink-0">
++              <span className="font-display text-lg xl:text-xl font-extrabold tracking-tight text-[#043840] dark:text-white whitespace-nowrap shrink-0">
+                 Nilo
+               </span>
+-              {subviewTitle ? (
+-                <span className="lg:hidden flex items-center gap-1.5 min-w-0">
++              {subviewTitle && compactTitle ? (
++                <span className="flex xl:hidden 2xl:flex items-center gap-1.5 min-w-0 max-w-[90px] xl:max-w-[130px]">
+                   <span className="text-[#007E89]/50 dark:text-[#00D2D6]/60 shrink-0">/</span>
+                   <span className="text-sm font-semibold text-[#4E6F75] dark:text-[#DCF5F7] truncate">
+                     {subviewTitle}
+@@ -215,7 +215,7 @@ export const TopHeader: React.FC<HeaderProps> = ({
+         {/* Centro (Desktop apenas): Abas horizontais superiores */}
+         <nav
+           aria-label="Navegação superior do site"
+-          className="hidden lg:flex items-center gap-1 flex-1 justify-center"
++          className="hidden xl:flex items-center gap-1 flex-1 justify-center min-w-0"
+         >
+           {DESKTOP_MENUS.map((menu) => {
+             const isActive = activeTab === menu.id;
+@@ -294,9 +294,9 @@ export const TopHeader: React.FC<HeaderProps> = ({
+         </nav>
+ 
+         {/* Direita: Ações Desktop + Mobile */}
+-        <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
++        <div className="flex items-center gap-1.5 xl:gap-2 shrink-0">
+           {/* Pesquisa rápida inline (Desktop) */}
+-          <div className="relative hidden lg:block">
++          <div className="relative hidden xl:block">
+             {searchOpen ? (
+               <div className="flex items-center bg-white dark:bg-[#05363F] text-[#043840] dark:text-white rounded-xl h-10 px-2.5 w-60 shadow-md border border-[#DCEEEF] dark:border-[#0E4A54]">
+                 <Search className="w-4 h-4 text-[#007E89] dark:text-[#00D2D6] shrink-0 mr-1.5" />
+@@ -333,11 +333,11 @@ export const TopHeader: React.FC<HeaderProps> = ({
+               <button
+                 type="button"
+                 onClick={() => setSearchOpen(true)}
+-                className="w-9 h-9 flex items-center justify-center rounded-xl bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-white hover:bg-[#E7F4F5] dark:hover:bg-[#084A56] transition-all"
++                className="w-12 h-11 flex items-center justify-center rounded-xl bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-white hover:bg-[#E7F4F5] dark:hover:bg-[#084A56] transition-all"
+                 aria-label="Buscar ativo"
+                 title="Buscar ativo B3"
+               >
+-                <Search className="w-4 h-4" />
++                <span className="flex flex-col items-center"><Search className="w-4 h-4" /><span className="text-[10px]">Buscar</span></span>
+               </button>
+             )}
+ 
+@@ -386,7 +386,7 @@ export const TopHeader: React.FC<HeaderProps> = ({
+           <button
+             type="button"
+             onClick={() => onSelectTab('conecta', 'jornada')}
+-            className="hidden xl:flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#D2F5F7] dark:bg-[#084A56] border border-[#B7E9EC] dark:border-[#0E4A54] text-[#033D46] dark:text-[#7CE8EC] text-xs font-extrabold hover:brightness-95 active:scale-95 transition-all whitespace-nowrap"
++            className="hidden 2xl:flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#D2F5F7] dark:bg-[#084A56] border border-[#B7E9EC] dark:border-[#0E4A54] text-[#033D46] dark:text-[#7CE8EC] text-xs font-extrabold hover:brightness-95 active:scale-95 transition-all whitespace-nowrap"
+             title="Abrir Jornada Nilo e recompensas"
+           >
+             <Trophy className="w-3.5 h-3.5 text-[#007E89] dark:text-[#00D2D6]" />
+@@ -400,7 +400,7 @@ export const TopHeader: React.FC<HeaderProps> = ({
+           <button
+             type="button"
+             onClick={() => onSelectTab('investir', 'carteira')}
+-            className={`hidden lg:flex items-center gap-1.5 h-9 px-3.5 rounded-xl border text-xs font-bold transition-all whitespace-nowrap ${
++            className={`hidden 2xl:flex items-center gap-1.5 h-9 px-3.5 rounded-xl border text-xs font-bold transition-all whitespace-nowrap ${
+               activeTab === 'investir'
+                 ? 'bg-[#033D46] border-[#033D46] text-white dark:bg-[#00B8BD] dark:border-[#00B8BD] dark:text-[#022A31] shadow-xs'
+                 : 'bg-white dark:bg-[#05363F] border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-white hover:bg-[#E7F4F5] dark:hover:bg-[#084A56]'
+@@ -417,34 +417,23 @@ export const TopHeader: React.FC<HeaderProps> = ({
+           <button
+             type="button"
+             onClick={onToggleHideValues}
+-            className="hidden lg:flex w-9 h-9 items-center justify-center rounded-xl bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-white hover:bg-[#E7F4F5] dark:hover:bg-[#084A56] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B8BD]"
++            className="hidden xl:flex min-w-9 h-11 px-2 flex-col gap-0.5 items-center justify-center rounded-xl bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-white hover:bg-[#E7F4F5] dark:hover:bg-[#084A56] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B8BD]"
+             aria-label={hideValues ? 'Mostrar valores' : 'Ocultar valores'}
+             title={hideValues ? 'Mostrar valores' : 'Ocultar valores'}
+           >
+-            {hideValues ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+-          </button>
+-
+-          {/* Tema claro/escuro (Tablet e Desktop) */}
+-          <button
+-            type="button"
+-            onClick={onToggleTheme}
+-            className="min-w-[48px] min-h-[48px] lg:min-w-0 lg:min-h-0 lg:w-9 lg:h-9 hidden sm:flex items-center justify-center rounded-full lg:rounded-xl bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-white hover:bg-[#E7F4F5] dark:hover:bg-[#084A56] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B8BD]"
+-            aria-label={theme === 'dark' ? 'Ativar tema claro' : 'Ativar tema escuro'}
+-            title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'}
+-          >
+-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
++            {hideValues ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}<span className="text-[10px] font-semibold">{hideValues ? 'Mostrar' : 'Ocultar'}</span>
+           </button>
+ 
+           {/* Sino de Notificações */}
+           <button
+             type="button"
+             onClick={onOpenNotifications}
+-            className="relative min-w-[48px] min-h-[48px] lg:min-w-0 lg:min-h-0 lg:w-9 lg:h-9 flex items-center justify-center rounded-full lg:rounded-xl text-[#043840] dark:text-white lg:bg-white lg:dark:bg-[#05363F] lg:border lg:border-[#DCEEEF] lg:dark:border-[#0E4A54] hover:bg-[#E7F4F5] dark:hover:bg-[#084A56] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B8BD]"
++            className="relative min-w-[48px] min-h-[48px] xl:min-w-[48px] xl:min-h-[44px] flex items-center justify-center rounded-full xl:rounded-xl text-[#043840] dark:text-white xl:bg-white xl:dark:bg-[#05363F] xl:border xl:border-[#DCEEEF] xl:dark:border-[#0E4A54] hover:bg-[#E7F4F5] dark:hover:bg-[#084A56] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B8BD]"
+             aria-label={`Notificações (${unreadNotifications} não lidas)`}
+           >
+-            <Bell className="w-5 h-5 lg:w-4 lg:h-4" />
++            <span className="flex flex-col items-center gap-0.5"><Bell className="w-5 h-5 xl:w-4 xl:h-4" /><span className="text-[10px] font-semibold">Avisos</span></span>
+             {unreadNotifications > 0 && (
+-              <span className="absolute top-1.5 right-1.5 lg:-top-1 lg:-right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#007E89] dark:bg-[#00D2D6] text-white dark:text-[#022A31] text-[10px] font-extrabold flex items-center justify-center tabular-nums shadow-sm">
++              <span className="absolute top-1.5 right-1.5 xl:-top-1 xl:-right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#007E89] dark:bg-[#00D2D6] text-white dark:text-[#022A31] text-[10px] font-extrabold flex items-center justify-center tabular-nums shadow-sm">
+                 {unreadNotifications > 9 ? '9+' : unreadNotifications}
+               </span>
+             )}
+@@ -454,7 +443,7 @@ export const TopHeader: React.FC<HeaderProps> = ({
+           <button
+             type="button"
+             onClick={onOpenAuth}
+-            className={`lg:hidden min-w-[48px] min-h-[48px] flex items-center justify-center rounded-full active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B8BD] ${
++            className={`xl:hidden min-w-[48px] min-h-[48px] flex items-center justify-center rounded-full active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B8BD] ${
+               isAuthenticated
+                 ? 'bg-[#00B8BD] text-[#022A31] shadow-sm'
+                 : 'bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] shadow-sm'
+@@ -462,18 +451,18 @@ export const TopHeader: React.FC<HeaderProps> = ({
+             aria-label={isAuthenticated ? 'Conta Google conectada' : 'Entrar ou gerenciar conta'}
+             title={isAuthenticated ? 'Conta Google conectada' : 'Entrar no Nilo'}
+           >
+-            <User className="w-5 h-5" />
++            <span className="flex flex-col items-center gap-0.5"><User className="w-5 h-5" /><span className="text-[10px] font-semibold">Conta</span></span>
+           </button>
+ 
+           {/* Desktop: Pill Conta + Menu rápido */}
+-          <div className="relative hidden lg:block">
++          <div className="relative hidden xl:block">
+             <button
+               type="button"
+               onClick={() => setProfileMenuOpen((v) => !v)}
+               className="h-9 pl-2.5 pr-1.5 rounded-full bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] hover:bg-[#E7F4F5] dark:hover:bg-[#084A56] flex items-center gap-2 transition-all"
+               aria-label="Abrir menu da conta"
+             >
+-              <MenuIcon className="w-4 h-4 text-[#4E6F75] dark:text-[#DCF5F7]" />
++              <MenuIcon className="w-4 h-4 text-[#4E6F75] dark:text-[#DCF5F7]" /><span className="text-[10px] font-semibold">Conta</span>
+               <span
+                 className={`w-7 h-7 rounded-full text-[11px] font-extrabold flex items-center justify-center ${
+                   isAuthenticated
+@@ -552,14 +541,14 @@ export const DesktopTickerTape: React.FC<{
+   const tickerList = assets.slice(0, 14);
+   if (tickerList.length === 0) return null;
+ 
+-  const loopItems = [...tickerList, ...tickerList];
++  const loopItems = tickerList;
+ 
+   return (
+     <div
+       aria-label="Cotações rápidas da B3"
+-      className="hidden lg:block w-full bg-[#E7F4F5] dark:bg-[#02242A] border-b border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-white overflow-hidden select-none"
++      className="hidden xl:block w-full bg-[#E7F4F5] dark:bg-[#02242A] border-b border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-white overflow-hidden select-none"
+     >
+-      <div className="animate-nilo-ticker py-2">
++      <div className="nilo-ticker py-2">
+         {loopItems.map((asset, idx) => (
+           <button
+             key={`${asset.ticker}-${idx}`}
+@@ -602,7 +591,7 @@ export const BottomTabBar: React.FC<{
+   return (
+     <nav
+       aria-label="Navegação principal"
+-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#03262D]/95 backdrop-blur-md border-t border-[#E2EFF0] dark:border-[#0E4A54] shadow-[0_-2px_16px_rgba(3,69,79,0.05)] pb-[env(safe-area-inset-bottom)]"
++      className="xl:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#03262D]/95 backdrop-blur-md border-t border-[#E2EFF0] dark:border-[#0E4A54] shadow-[0_-2px_16px_rgba(3,69,79,0.05)] pb-[env(safe-area-inset-bottom)]"
+     >
+       <div className="grid grid-cols-5 h-[64px] max-w-xl mx-auto px-1.5 items-center">
+         {NAV_ITEMS.map(({ id, label, Icon }) => {
+diff --git a/src/components/HomeDashboard.tsx b/src/components/HomeDashboard.tsx
+index 3c641de..5121bf1 100644
+--- a/src/components/HomeDashboard.tsx
++++ b/src/components/HomeDashboard.tsx
+@@ -1,39 +1,39 @@
+ import { formatSalaryCommitment } from '../utils/finance';
+ import React, { useMemo, useState } from 'react';
+ import {
+-  ArrowDown,
+-  ArrowUp,
+-  Bell,
+-  Bot,
+-  Briefcase,
+-  Calculator,
+-  Calendar,
+-  CheckCircle2,
+-  ChevronRight,
+-  Coins,
+-  Compass,
+-  CreditCard,
+-  Eye,
+-  EyeOff,
+-  Flag,
+-  GraduationCap,
+-  HeartHandshake,
+-  HelpCircle,
+-  LineChart,
+-  PieChart,
+-  Plus,
+-  ReceiptText,
+-  RotateCcw,
+-  Search,
+-  Shield,
+-  SlidersHorizontal,
+-  Sparkles,
+-  TrendingUp,
+-  User,
+-  Wallet,
+-  Zap,
+-} from 'lucide-react';
+-import { STORE_CATALOG } from '../data/initialState';
++  IoArrowDownOutline as ArrowDown,
++  IoArrowUpOutline as ArrowUp,
++  IoNotificationsOutline as Bell,
++  IoHardwareChipOutline as Bot,
++  IoBriefcaseOutline as Briefcase,
++  IoCalculatorOutline as Calculator,
++  IoCalendarOutline as Calendar,
++  IoCheckmarkCircleOutline as CheckCircle2,
++  IoChevronForwardOutline as ChevronRight,
++  IoCashOutline as Coins,
++  IoCompassOutline as Compass,
++  IoCardOutline as CreditCard,
++  IoEyeOutline as Eye,
++  IoEyeOffOutline as EyeOff,
++  IoFlagOutline as Flag,
++  IoSchoolOutline as GraduationCap,
++  IoHeartCircleOutline as HeartHandshake,
++  IoHelpCircleOutline as HelpCircle,
++  IoAnalyticsOutline as LineChart,
++  IoPieChartOutline as PieChart,
++  IoAddOutline as Plus,
++  IoDocumentTextOutline as ReceiptText,
++  IoReloadOutline as RotateCcw,
++  IoSearchOutline as Search,
++  IoShieldOutline as Shield,
++  IoOptionsOutline as SlidersHorizontal,
++  IoSparklesOutline as Sparkles,
++  IoTrendingUpOutline as TrendingUp,
++  IoPersonOutline as User,
++  IoWalletOutline as Wallet,
++  IoFlashOutline as Zap,
++} from 'react-icons/io5';
++import { EDUCATIONAL_CHALLENGES } from '../data/initialState';
+ import { DashboardWidgetConfig, MainTab, NiloAppState } from '../types/nilo';
+ import {
+   computeMonthlyCashflow,
+@@ -46,7 +46,6 @@ import {
+ } from '../utils/finance';
+ import { TrendAreaChart } from './Charts';
+ import { AvatarPortrait } from './AvatarPortrait';
+-import { hasAvatarArt } from '../data/avatarAssets';
+ 
+ interface HomeDashboardProps {
+   state: NiloAppState;
+@@ -167,14 +166,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+   const totalNetWorth = portfolio.totalMarketValue + otherAssetsTotal;
+ 
+   const levelInfo = getLevelInfo(state.gamification.xp);
+-  const activeCharacter = STORE_CATALOG.find(
+-    (item) => item.category === 'avatar' && item.characterId === state.avatar.characterId
+-  );
+-  const characterDisplayName = activeCharacter && hasAvatarArt(state.avatar.characterId)
+-    ? activeCharacter.characterId === 'coruja'
+-      ? 'Coruja Nilo'
+-      : activeCharacter.name
+-    : 'Coruja Nilo';
+ 
+   const pendingBills = useMemo(
+     () =>
+@@ -240,6 +231,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+   };
+ 
+   const firstName = state.profile.name.trim().split(/\s+/)[0] || 'Investidor';
++  const hour = new Date().getHours();
++  const greeting = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
++  const nextChallenge = EDUCATIONAL_CHALLENGES.find(c => !state.gamification.completedChallenges.includes(c.id));
++  const activityDays = new Set(state.gamification.history.map(h => h.date.slice(0,10)));
++  const streakDay = new Date();
++  if (!activityDays.has(streakDay.toISOString().slice(0,10))) streakDay.setUTCDate(streakDay.getUTCDate()-1);
++  let activityStreak = 0;
++  while (activityDays.has(streakDay.toISOString().slice(0,10))) { activityStreak++; streakDay.setUTCDate(streakDay.getUTCDate()-1); }
+ 
+   // Nubank-inspired section container: full-width white hairline band on mobile, clean rounded card on desktop
+   const sectionClass =
+@@ -292,14 +291,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+                 className="w-full flex items-center justify-between gap-3 text-left group min-h-[48px] sm:min-h-[36px]"
+               >
+                 <span className="font-display text-lg font-extrabold text-[#03454F] dark:text-white">
+-                  Patrimônio total
++                  Detalhes do patrimônio
+                 </span>
+                 <ChevronRight className="w-5 h-5 text-[#4E6F75] dark:text-[#9AC9CE] group-hover:translate-x-0.5 transition-transform shrink-0" />
+               </button>
+ 
+-              <p className="mt-1 font-display text-[30px] sm:text-4xl font-extrabold tracking-tight text-[#03454F] dark:text-white tabular-nums leading-tight">
+-                {formatBRL(totalNetWorth, state.hideValues)}
+-              </p>
+ 
+               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4E6F75] dark:text-[#9AC9CE] tabular-nums">
+                 <span>
+@@ -410,7 +406,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+               <div className="flex-1 min-w-0 space-y-1.5">
+                 <div className="flex items-center justify-between gap-2">
+                   <h3 className="font-display text-base font-extrabold text-[#03454F] dark:text-white truncate">
+-                    {characterDisplayName}
++                    Sua jornada
+                   </h3>
+                   <span className="text-xs font-bold text-[#007E89] dark:text-[#00D2D6] whitespace-nowrap shrink-0">
+                     Nível {levelInfo.level} · {levelInfo.title}
+@@ -420,12 +416,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+                 <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE] leading-snug line-clamp-2">
+                   {avatarQuote}
+                 </p>
++                <p className="text-xs text-[#35545B] leading-snug">{activityStreak} {activityStreak === 1 ? 'dia' : 'dias'} de atividade registrada em sequência · Próxima conquista: {nextChallenge?.title ?? 'Desafios concluídos'}</p>
+ 
+                 <div className="pt-1">
+                   <div className="h-1.5 rounded-full bg-[#EEF6F7] dark:bg-[#02252B] overflow-hidden">
+                     <div
+-                      className="h-full rounded-full bg-[#007E89] dark:bg-[#00B8BD] transition-all"
+-                      style={{ width: `${levelInfo.progressPct}%` }}
++                      className="h-full rounded-full transition-all"
++                      style={{ width: `${levelInfo.progressPct}%`, background: 'var(--color-gold)' }}
+                     />
+                   </div>
+                 </div>
+@@ -881,7 +878,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+   return (
+     <div className="lg:space-y-5">
+       {/* Banner Mobile Inspirado no Nubank com Identidade Exclusiva Turquesa Nilo */}
+-      <header className="lg:hidden bg-gradient-to-br from-[#03454F] to-[#007E89] dark:from-[#022A31] dark:to-[#03454F] text-white px-4 pt-4 pb-6">
++      <header className="xl:hidden bg-gradient-to-br from-[#03454F] to-[#007E89] dark:from-[#022A31] dark:to-[#03454F] text-white px-4 pt-4 pb-6">
+         <div className="flex items-center justify-between gap-2">
+           <button
+             type="button"
+@@ -889,7 +886,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+             aria-label={isAuthenticated ? 'Gerenciar conta Google' : 'Entrar ou acessar conta Nilo'}
+             className="w-12 h-12 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+           >
+-            <User className="w-5 h-5" />
++            <span className="flex flex-col items-center gap-0.5"><User className="w-5 h-5" /><span className="text-[10px]">Conta</span></span>
+           </button>
+ 
+           <div className="flex items-center gap-1">
+@@ -899,7 +896,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+               aria-label={state.hideValues ? 'Exibir valores' : 'Ocultar valores'}
+               className="min-w-[48px] min-h-[48px] rounded-full hover:bg-white/15 text-white flex items-center justify-center active:scale-95 transition-all"
+             >
+-              {state.hideValues ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
++              <span className="flex flex-col items-center gap-0.5">{state.hideValues ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}<span className="text-[10px]">{state.hideValues ? 'Mostrar' : 'Ocultar'}</span></span>
+             </button>
+ 
+             <button
+@@ -908,7 +905,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+               aria-label="Abrir Assistente Educativo Nilo"
+               className="min-w-[48px] min-h-[48px] rounded-full hover:bg-white/15 text-white flex items-center justify-center active:scale-95 transition-all"
+             >
+-              <HelpCircle className="w-5 h-5" />
++              <span className="flex flex-col items-center gap-0.5"><HelpCircle className="w-5 h-5" /><span className="text-[10px]">Ajuda</span></span>
+             </button>
+ 
+             <button
+@@ -917,7 +914,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+               aria-label={`Notificações (${unreadNotifications} não lidas)`}
+               className="relative min-w-[48px] min-h-[48px] rounded-full hover:bg-white/15 text-white flex items-center justify-center active:scale-95 transition-all"
+             >
+-              <Bell className="w-5 h-5" />
++              <span className="flex flex-col items-center gap-0.5"><Bell className="w-5 h-5" /><span className="text-[10px]">Avisos</span></span>
+               {unreadNotifications > 0 && (
+                 <span className="absolute top-2 right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-[#00B8BD] text-[#022A31] text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                   {unreadNotifications > 9 ? '9+' : unreadNotifications}
+@@ -932,9 +929,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+             <p className="text-[11px] font-bold tracking-wider uppercase text-[#B9E5E8]">
+               Nilo
+             </p>
+-            <h1 className="font-display text-2xl font-extrabold text-white truncate leading-tight">
+-              Olá, {firstName}
+-            </h1>
++            <p className="font-display text-lg font-extrabold text-white truncate leading-tight">Painel financeiro</p>
+           </div>
+ 
+           <button
+@@ -949,8 +944,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+         </div>
+       </header>
+ 
++      <section className="nilo-home-hero rounded-[24px] mx-4 lg:mx-0 p-5 sm:p-7 mt-3 lg:mt-0 space-y-4">
++        <div className="flex items-center gap-4">
++          {state.avatar.showOnHome && <div className="nilo-xp-ring" style={{ '--xp-progress': `${levelInfo.progressPct}%` } as React.CSSProperties}><div><AvatarPortrait avatar={state.avatar} size="md" interactive /></div></div>}
++          <div className="min-w-0"><h1 className="font-display text-2xl sm:text-3xl font-extrabold">{greeting}, {firstName}</h1><p className="text-sm text-[#E4F5F6] mt-1">Nível {levelInfo.level} · {state.gamification.xp} XP · {state.gamification.coins} moedas</p></div>
++        </div>
++        <div><p className="text-sm text-[#E4F5F6]">Patrimônio total</p><p className="font-display text-3xl sm:text-5xl font-extrabold tabular-nums break-words">{formatBRL(totalNetWorth, state.hideValues)}</p></div>
++        <button type="button" className="nilo-gold-action rounded-full min-h-[44px] px-5 py-2" onClick={() => onNavigateTab('investir', 'carteira')}>Minha carteira</button>
++      </section>
++
+       {/* Banner Portal Hero com Busca de Ativos (Desktop apenas) */}
+-      <section className="hidden lg:block relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#03454F] to-[#007E89] dark:from-[#022A31] dark:to-[#03454F] text-white px-8 py-8 shadow-sm">
++      <section className="hidden xl:block relative overflow-hidden rounded-[24px] bg-gradient-to-br from-[#03454F] to-[#007E89] dark:from-[#022A31] dark:to-[#03454F] text-white px-8 py-8 shadow-sm">
+         <svg
+           aria-hidden="true"
+           viewBox="0 0 1200 260"
+@@ -981,7 +985,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+ 
+         <div className="relative z-10 max-w-3xl mx-auto text-center space-y-5">
+           <div className="flex items-center justify-center gap-3 text-sm text-[#B9E5E8] font-semibold">
+-            <span>Olá, {firstName}</span>
++            <span>Pesquisa de ativos</span>
+             <span aria-hidden="true">·</span>
+             <span>Nível {levelInfo.level} ({levelInfo.title})</span>
+           </div>
+@@ -1166,7 +1170,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+         </div>
+       )}
+ 
+-      <div className="grid grid-cols-1 lg:grid-cols-12 lg:gap-4">
++      <div className="nilo-home-cards grid grid-cols-1 lg:grid-cols-12 lg:gap-4">
+         {state.widgets.map((w) => renderWidget(w))}
+       </div>
+     </div>
+diff --git a/src/components/InvestirView.tsx b/src/components/InvestirView.tsx
+index 92108aa..04154fc 100644
+--- a/src/components/InvestirView.tsx
++++ b/src/components/InvestirView.tsx
+@@ -1,22 +1,24 @@
++import { IoGridOutline, IoWalletOutline, IoTrendingUpOutline, IoSearchOutline, IoPodiumOutline, IoCompassOutline, IoCalculatorOutline } from 'react-icons/io5';
++import { AssetLogo } from './AssetLogo';
+ import React, { useMemo, useState } from 'react';
+ import {
+-  AlertCircle,
+-  BarChart3,
+-  Briefcase,
+-  Calculator,
+-  ChevronRight,
+-  Compass,
+-  Edit3,
+-  Heart,
+-  PauseCircle,
+-  PlayCircle,
+-  Plus,
+-  Radar,
+-  RefreshCw,
+-  Search,
+-  Sparkles,
+-  TrendingUp,
+-} from 'lucide-react';
++  IoAlertCircleOutline as AlertCircle,
++  IoStatsChartOutline as BarChart3,
++  IoBriefcaseOutline as Briefcase,
++  IoCalculatorOutline as Calculator,
++  IoChevronForwardOutline as ChevronRight,
++  IoCompassOutline as Compass,
++  IoPencilOutline as Edit3,
++  IoHeartOutline as Heart,
++  IoPauseCircleOutline as PauseCircle,
++  IoPlayCircleOutline as PlayCircle,
++  IoAddOutline as Plus,
++  IoLocateOutline as Radar,
++  IoRefreshOutline as RefreshCw,
++  IoSearchOutline as Search,
++  IoSparklesOutline as Sparkles,
++  IoTrendingUpOutline as TrendingUp,
++} from 'react-icons/io5';
+ import {
+   Asset,
+   AssetClass,
+@@ -280,7 +282,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
+     <div className="space-y-4">
+       <div className="flex flex-wrap items-center justify-between gap-2.5">
+         <div>
+-          <h1 className="font-display text-2xl font-extrabold text-[#03454F] dark:text-white leading-tight">
++          <h1 className="font-display nilo-page-title">
+             Investir
+           </h1>
+           <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
+@@ -311,19 +313,16 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
+       </div>
+ 
+       {/* Barra de sub-abas */}
+-      <div className="p-1 rounded-2xl bg-[#EEF6F7] dark:bg-[#032930] border border-[#E2EFF0] dark:border-[#0E4A54] flex flex-wrap sm:grid sm:grid-cols-7 lg:flex lg:flex-wrap lg:bg-transparent lg:dark:bg-transparent lg:border-0 lg:p-0 items-center gap-1 lg:gap-2">
++      <div className="nilo-scroll-tabs" aria-label="Seções">
+         {navButtons.map((b) => (
+           <button
+             key={b.id}
+             type="button"
+             onClick={() => onChangeSubTab(b.id)}
+-            className={`min-h-[48px] sm:min-h-[38px] flex-1 min-w-[23%] sm:min-w-0 lg:flex-initial px-1.5 lg:px-4 py-1.5 lg:py-2 rounded-xl lg:rounded-full text-[11px] sm:text-xs font-bold text-center whitespace-nowrap truncate transition-all ${
+-              subTab === b.id || (subTab === 'ficha' && b.id === 'buscar')
+-                ? 'bg-[#007E89] text-white dark:bg-[#00B8BD] dark:text-[#022A31] shadow-xs'
+-                : 'text-[#4E6F75] dark:text-[#9AC9CE] hover:bg-white/70 dark:hover:bg-[#05363F] lg:bg-white lg:dark:bg-[#052E36] lg:border lg:border-[#E2EFF0] lg:dark:border-[#0E4A54]'
+-            }`}
++            aria-pressed={subTab === b.id || (subTab === 'ficha' && b.id === 'buscar')}
+           >
+-            {b.label}
++            {b.id === 'hub' ? <IoGridOutline className="w-4 h-4" /> : b.id === 'carteira' ? <IoWalletOutline className="w-4 h-4" /> : b.id === 'motor' ? <IoTrendingUpOutline className="w-4 h-4" /> : b.id === 'buscar' ? <IoSearchOutline className="w-4 h-4" /> : b.id === 'rankings' ? <IoPodiumOutline className="w-4 h-4" /> : b.id === 'estrategias' ? <IoCompassOutline className="w-4 h-4" /> : <IoCalculatorOutline className="w-4 h-4" />}
++            <span>{b.label}</span>
+           </button>
+         ))}
+       </div>
+@@ -407,9 +406,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
+                         className="w-full min-h-[60px] py-3 flex items-center justify-between gap-3 text-left hover:opacity-85 transition-opacity"
+                       >
+                         <div className="flex items-center gap-3 min-w-0">
+-                          <span className="w-11 h-11 rounded-full bg-[#007E89] dark:bg-[#00B8BD] text-white dark:text-[#022A31] font-display text-[11px] font-extrabold flex items-center justify-center shrink-0">
+-                            {a.ticker}
+-                          </span>
++                          <AssetLogo asset={a} />
++                    <span className="text-xs font-bold shrink-0">{a.ticker}</span>
+                           <div className="min-w-0">
+                             <p className="font-display text-sm font-extrabold text-[#03454F] dark:text-white truncate">
+                               {a.name}
+@@ -689,9 +687,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
+                   className="min-h-[68px] rounded-[20px] bg-white dark:bg-[#052E36] hover:bg-[#EEF6F7] dark:hover:bg-[#074752] border border-[#E2EFF0] dark:border-[#0E4A54] p-3.5 text-left transition-colors flex items-center justify-between gap-3 shadow-[0_2px_10px_rgba(3,61,70,0.04)]"
+                 >
+                   <div className="flex items-center gap-3 min-w-0">
+-                    <span className="w-12 h-11 rounded-xl bg-[#D2F5F7] dark:bg-[#084A56] text-[#043840] dark:text-[#00D2D6] font-display text-[11px] font-extrabold flex items-center justify-center shrink-0">
+-                      {a.ticker}
+-                    </span>
++                    <AssetLogo asset={a} />
++                    <span className="text-xs font-bold shrink-0">{a.ticker}</span>
+                     <div className="min-w-0">
+                       <p className="font-display text-sm font-extrabold text-[#043840] dark:text-white truncate">
+                         {a.name}
+@@ -780,7 +777,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
+                   {selectedAsset.assetClass} · {selectedAsset.sector}
+                 </p>
+                 <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-[#043840] dark:text-white mt-0.5">
+-                  {selectedAsset.ticker}{' '}
++                  <span className="inline-flex items-center gap-2"><AssetLogo asset={selectedAsset} />{selectedAsset.ticker}</span>{' '}
+                   <span className="font-semibold text-base sm:text-lg text-[#4E6F75] dark:text-[#9AC9CE]">
+                     · {selectedAsset.name}
+                   </span>
+@@ -850,10 +847,11 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
+               </div>
+             </div>
+ 
+-            <div className="p-1 rounded-2xl bg-[#E5F3F4] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] grid grid-cols-4 items-center gap-1">
++            <div className="nilo-scroll-tabs" aria-label="Detalhes do ativo">
+               {(['resumo', 'fundamentos', 'valuation', 'editar'] as const).map((t) => (
+                 <button
+                   key={t}
++                  aria-pressed={fichaTab === t}
+                   type="button"
+                   onClick={() => {
+                     if (t === 'editar') {
+diff --git a/src/components/MenuView.tsx b/src/components/MenuView.tsx
+index 41252ec..1347d5e 100644
+--- a/src/components/MenuView.tsx
++++ b/src/components/MenuView.tsx
+@@ -1,41 +1,39 @@
+ import React, { useEffect, useRef, useState } from 'react';
+ import {
+-  Award,
+-  Bell,
+-  BookOpen,
+-  Briefcase,
+-  Building2,
+-  Calculator,
+-  Check,
+-  ChevronRight,
+-  Coins,
+-  Compass,
+-  Download,
+-  Glasses,
+-  HardHat,
+-  HelpCircle,
+-  LogIn,
+-  Moon,
+-  PiggyBank,
+-  Plus,
+-  Receipt,
+-  Repeat,
+-  RotateCcw,
+-  Search,
+-  Settings,
+-  Shield,
+-  Shirt,
+-  ShoppingBag,
+-  Sliders,
+-  Sparkles,
+-  Sun,
+-  Trash2,
+-  TrendingUp,
+-  Upload,
+-  User,
+-  Wallet,
+-  Watch,
+-} from 'lucide-react';
++  IoRibbonOutline as Award,
++  IoNotificationsOutline as Bell,
++  IoBookOutline as BookOpen,
++  IoBriefcaseOutline as Briefcase,
++  IoBusinessOutline as Building2,
++  IoCalculatorOutline as Calculator,
++  IoCheckmarkOutline as Check,
++  IoChevronForwardOutline as ChevronRight,
++  IoCashOutline as Coins,
++  IoCompassOutline as Compass,
++  IoDownloadOutline as Download,
++  IoGlassesOutline as Glasses,
++  IoConstructOutline as HardHat,
++  IoHelpCircleOutline as HelpCircle,
++  IoLogInOutline as LogIn,
++  IoWalletOutline as PiggyBank,
++  IoAddOutline as Plus,
++  IoReceiptOutline as Receipt,
++  IoRepeatOutline as Repeat,
++  IoReloadOutline as RotateCcw,
++  IoSearchOutline as Search,
++  IoSettingsOutline as Settings,
++  IoShieldOutline as Shield,
++  IoShirtOutline as Shirt,
++  IoBagHandleOutline as ShoppingBag,
++  IoOptionsOutline as Sliders,
++  IoSparklesOutline as Sparkles,
++  IoTrashOutline as Trash2,
++  IoTrendingUpOutline as TrendingUp,
++  IoCloudUploadOutline as Upload,
++  IoPersonOutline as User,
++  IoWalletOutline as Wallet,
++  IoWatchOutline as Watch,
++} from 'react-icons/io5';
+ import { STORE_CATALOG } from '../data/initialState';
+ import {
+   EquippedAvatar,
+@@ -43,7 +41,6 @@ import {
+   NiloAppState,
+   OtherAssetItem,
+   StoreItem,
+-  ThemeMode,
+   UserProfile,
+ } from '../types/nilo';
+ import { formatBRL, getLevelInfo } from '../utils/finance';
+@@ -73,7 +70,6 @@ interface MenuViewProps {
+   onEquipItem: (item: StoreItem) => void;
+   onUpdateAvatarSettings: (patch: Partial<EquippedAvatar>) => void;
+   onUpdateProfile: (profile: UserProfile) => void;
+-  onSetTheme: (theme: ThemeMode) => void;
+   onAddOtherAsset: (item: Omit<OtherAssetItem, 'id'>) => void;
+   onDeleteOtherAsset: (id: string) => void;
+   onExportBackup: () => void;
+@@ -111,7 +107,6 @@ export const MenuView: React.FC<MenuViewProps> = ({
+   onEquipItem,
+   onUpdateAvatarSettings,
+   onUpdateProfile,
+-  onSetTheme,
+   onAddOtherAsset,
+   onDeleteOtherAsset,
+   onExportBackup,
+@@ -192,6 +187,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
+ 
+     return (
+       <div className="space-y-3">
++        <h1 className="nilo-page-title">Meu Avatar</h1>
+         {/* Estúdio do Avatar coeso com tema claro/escuro */}
+         <div className="rounded-[24px] bg-white dark:bg-[#052E36] text-[#03454F] dark:text-white p-3.5 sm:p-4 border border-[#E2EFF0] dark:border-[#0E4A54] space-y-3">
+           <div className="rounded-2xl overflow-hidden">
+@@ -250,7 +246,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
+           </div>
+ 
+           {/* Segmented Bar: Roupas | Acessórios | Cenários | Personagens */}
+-          <div className="p-1 rounded-full bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] grid grid-cols-4 items-center gap-1">
++          <div className="nilo-scroll-tabs" aria-label="Seções">
+             {(
+               [
+                 ['roupa', 'Roupas', 'Roupas'],
+@@ -263,14 +259,10 @@ export const MenuView: React.FC<MenuViewProps> = ({
+                 key={cat}
+                 type="button"
+                 onClick={() => setAvatarTab(cat)}
+-                className={`min-h-[48px] sm:min-h-[38px] px-1 sm:px-2 py-1.5 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap truncate transition-all ${
+-                  avatarTab === cat
+-                    ? 'bg-[#007E89] dark:bg-[#00B8BD] text-white dark:text-[#022A31]'
+-                    : 'text-[#4E6F75] dark:text-[#DCF5F7] hover:bg-white/70 dark:hover:bg-white/10'
+-                }`}
++                aria-pressed={avatarTab === cat}
+               >
+-                <span className="sm:hidden">{shortLabel}</span>
+-                <span className="hidden sm:inline">{label}</span>
++                {cat === 'roupa' ? <Shirt className="w-4 h-4" /> : cat === 'acessorio' ? <Glasses className="w-4 h-4" /> : cat === 'cenario' ? <Building2 className="w-4 h-4" /> : <User className="w-4 h-4" />}
++                <span>{label}</span>
+               </button>
+             ))}
+           </div>
+@@ -680,38 +672,6 @@ export const MenuView: React.FC<MenuViewProps> = ({
+           </form>
+ 
+           <div className="space-y-4">
+-            <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3">
+-              <h2 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
+-                Aparência e Tema
+-              </h2>
+-              <div className="flex gap-2">
+-                <button
+-                  type="button"
+-                  onClick={() => onSetTheme('light')}
+-                  className={`flex-1 min-h-[48px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+-                    state.theme === 'light'
+-                      ? 'bg-[#03454F] text-white'
+-                      : 'bg-[#EEF6F7] dark:bg-[#03262D] text-[#102F38] dark:text-[#E4F5F6]'
+-                  }`}
+-                >
+-                  <Sun className="w-4 h-4" />
+-                  Claro Turquesa
+-                </button>
+-                <button
+-                  type="button"
+-                  onClick={() => onSetTheme('dark')}
+-                  className={`flex-1 min-h-[48px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+-                    state.theme === 'dark'
+-                      ? 'bg-[#00B8BD] text-[#023842]'
+-                      : 'bg-[#EEF6F7] dark:bg-[#03262D] text-[#102F38] dark:text-[#E4F5F6]'
+-                  }`}
+-                >
+-                  <Moon className="w-4 h-4" />
+-                  Escuro Petróleo
+-                </button>
+-              </div>
+-            </div>
+-
+             <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3">
+               <h2 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
+                 Backup JSON, Privacidade e Dados (LGPD)
+@@ -863,6 +823,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
+             ? 'Ajuda, Suporte e Transparência do Nilo'
+             : 'Termos de Uso e Política de Privacidade (LGPD)'}
+         </h2>
++        <p className="text-xs text-[#4E6F75]">Marcas pertencem a seus donos, sem vínculo.</p>
+         {subView === 'ajuda' ? (
+           <div className="space-y-2.5 text-xs text-[#102F38] dark:text-[#E4F5F6]">
+             <p>
+@@ -932,7 +893,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
+     },
+     {
+       title: 'Configurações',
+-      subtitle: 'Tema, perfil e backup JSON',
++      subtitle: 'Perfil e backup JSON',
+       Icon: Settings,
+       onClick: () => onChangeSubView('configuracoes'),
+     },
+@@ -962,14 +923,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
+           </p>
+         </div>
+ 
+-        <button
+-          type="button"
+-          onClick={() => onSetTheme(state.theme === 'dark' ? 'light' : 'dark')}
+-          className="min-h-[48px] sm:min-h-[40px] px-4 py-1.5 rounded-full bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs font-bold text-[#03454F] dark:text-[#E4F5F6] flex items-center gap-1.5 hover:bg-[#EEF6F7] dark:hover:bg-[#083842] transition-colors"
+-        >
+-          {state.theme === 'dark' ? <Sun className="w-4 h-4 text-[#007E89] dark:text-[#00D2D6]" /> : <Moon className="w-4 h-4 text-[#007E89] dark:text-[#00D2D6]" />}
+-          {state.theme === 'dark' ? 'Tema Claro' : 'Tema Escuro'}
+-        </button>
++
+       </div>
+ 
+       {/* Lista vertical unificada estilo Nubank com divisórias 1px e ícones circulares */}
+diff --git a/src/components/NotificationsAndAssistant.tsx b/src/components/NotificationsAndAssistant.tsx
+index a0c5fae..19e840d 100644
+--- a/src/components/NotificationsAndAssistant.tsx
++++ b/src/components/NotificationsAndAssistant.tsx
+@@ -1,18 +1,18 @@
+ import React, { useState } from 'react';
+ import {
+-  ArrowUpRight,
+-  Bell,
+-  CalendarClock,
+-  CheckCheck,
+-  Coins,
+-  Megaphone,
+-  Send,
+-  ShieldAlert,
+-  Sparkles,
+-  Trash2,
+-  Trophy,
+-  X,
+-} from 'lucide-react';
++  IoOpenOutline as ArrowUpRight,
++  IoNotificationsOutline as Bell,
++  IoCalendarNumberOutline as CalendarClock,
++  IoCheckmarkDoneOutline as CheckCheck,
++  IoCashOutline as Coins,
++  IoMegaphoneOutline as Megaphone,
++  IoSendOutline as Send,
++  IoWarningOutline as ShieldAlert,
++  IoSparklesOutline as Sparkles,
++  IoTrashOutline as Trash2,
++  IoTrophyOutline as Trophy,
++  IoCloseOutline as X,
++} from 'react-icons/io5';
+ import { NiloAppState, NotificationItem, NotificationPrefs } from '../types/nilo';
+ import { runRuleBasedAssistant } from '../utils/finance';
+ import { NiloMascotLogo } from './AvatarPortrait';
+diff --git a/src/components/PWAInstallButton.tsx b/src/components/PWAInstallButton.tsx
+index 4a6fe0a..40c8bb4 100644
+--- a/src/components/PWAInstallButton.tsx
++++ b/src/components/PWAInstallButton.tsx
+@@ -1,5 +1,10 @@
+ import React, { useEffect, useState } from 'react';
+-import { CheckCircle2, Download, Smartphone, WifiOff } from 'lucide-react';
++import {
++  IoCheckmarkCircleOutline as CheckCircle2,
++  IoDownloadOutline as Download,
++  IoPhonePortraitOutline as Smartphone,
++  IoCloudOfflineOutline as WifiOff,
++} from 'react-icons/io5';
+ 
+ interface BeforeInstallPromptEvent extends Event {
+   prompt: () => Promise<void>;
+diff --git a/src/components/StrategiesPanel.tsx b/src/components/StrategiesPanel.tsx
+index f41c5f5..39ab437 100644
+--- a/src/components/StrategiesPanel.tsx
++++ b/src/components/StrategiesPanel.tsx
+@@ -1,13 +1,13 @@
+ import React, { useState } from 'react';
+ import {
+-  ChevronRight,
+-  Coins,
+-  Compass,
+-  Layers,
+-  Scale,
+-  Shield,
+-  TrendingUp,
+-} from 'lucide-react';
++  IoChevronForwardOutline as ChevronRight,
++  IoCashOutline as Coins,
++  IoCompassOutline as Compass,
++  IoLayersOutline as Layers,
++  IoScaleOutline as Scale,
++  IoShieldOutline as Shield,
++  IoTrendingUpOutline as TrendingUp,
++} from 'react-icons/io5';
+ import { formatBRL, formatNumber } from '../utils/finance';
+ import { CalculatorId } from './CalculatorsPanel';
+ 
+diff --git a/src/index.css b/src/index.css
+index 1e35683..f6f52b3 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -1,21 +1,24 @@
+ @import "tailwindcss";
+ 
++/* Legacy dark variants are deliberately inactive in the single Nilo theme. */
++@custom-variant dark (&:where(.nilo-legacy-dark, .nilo-legacy-dark *));
++
+ @layer base {
+   :root {
+-    --nilo-bg: #F8FAFC;
++    --nilo-bg: #F5F7F8;
+     --nilo-surface: #FFFFFF;
+     --nilo-border: #E2E8F0;
+-    --nilo-brand: #0F4C81;
+-    --nilo-action: #4F46E5;
+-    --nilo-ink: #0F172A;
+-    --nilo-muted: #64748B;
++    --nilo-brand: #03454F;
++    --nilo-action: #007E89;
++    --nilo-ink: #102F38;
++    --nilo-muted: #4E6F75;
+     --nilo-positive: #10B981;
+     --nilo-negative: #EF4444;
+   }
+ 
+   html,
+   body {
+-    overflow-x: hidden;
++    overflow-x: clip;
+     max-width: 100%;
+     overscroll-behavior-y: contain;
+     -webkit-overflow-scrolling: touch;
+@@ -32,7 +35,7 @@
+ 
+   body {
+     font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+-    background-color: #F8FAFC;
++    background-color: #F5F7F8;
+     color: #0F172A;
+     -webkit-tap-highlight-color: transparent;
+   }
+@@ -106,3 +109,30 @@
+ @media (prefers-reduced-motion: reduce) {
+   .nilo-avatar-motion *, .nilo-avatar-touch-motion:active { animation: none !important; transition: none !important; transform: none !important; filter: none !important; }
+ }
++
++/* Nilo single-theme navigation */
++:root { color-scheme: light; --color-gold: #C9A24A; --nilo-gold-ink: #765719; }
++body { padding-top: env(safe-area-inset-top, 0px); background: #F5F7F8; }
++.nilo-scroll-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; max-width: 100%; min-width: 0; align-items: center; gap: 6px; padding: 4px 2px 6px; }
++.nilo-scroll-tabs > button { font-size: .8125rem; font-weight: 700; display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6px; min-height: 44px; min-width: max-content; padding: 8px 14px; border-radius: 999px; white-space: nowrap; overflow: visible; color: #35545B; background: #E8EEF0; border: 1px solid transparent; box-shadow: none; }
++.nilo-scroll-tabs > button[aria-pressed="true"] { color: #fff; background: #03454F; }
++.nilo-scroll-tabs > button:focus-visible, button:focus-visible { outline: 2px solid #007E89; outline-offset: 2px; }
++button, [role="button"], a[href], tr.cursor-pointer { transition-property: transform, background-color, opacity, box-shadow; transition-duration: 140ms; }
++button:not(:disabled):active, [role="button"]:active, a[href]:active, tr.cursor-pointer:active { transform: scale(.97); box-shadow: inset 0 0 0 100px rgb(80 120 128 / 8%); }
++.nilo-back { width: 44px; height: 44px; flex: 0 0 44px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; border-radius: 50%; color: #03454F; background: #E8EEF0; border: 0; box-shadow: none; }
++.nilo-page-title { font-size: clamp(1.45rem, 3vw, 2rem); font-weight: 800; color: #03454F; letter-spacing: -.035em; }
++.nilo-page-enter { animation: nilo-enter 180ms ease-out both; }
++@keyframes nilo-enter { from { opacity: .65; translate: 0 5px; } to { opacity: 1; translate: 0 0; } }
++.nilo-ticker { display: flex; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
++.nilo-ticker > button { flex: 0 0 auto; }
++.nilo-home-hero { background: linear-gradient(120deg,#02242A,#03454F 68%,#075D67); border: 1px solid #C9A24A88; color: #fff; box-shadow: 0 8px 24px #03454F18; position: relative; }
++.nilo-xp-ring { flex-shrink: 0; border-radius: 50%; padding: 4px; background: conic-gradient(var(--color-gold) var(--xp-progress,0%),#ffffff25 0); display: grid; place-items: center; }
++.nilo-xp-ring > div { background: #03454F; border-radius: 50%; padding: 3px; }
++.nilo-gold-action { color: #02242A; background: var(--color-gold); font-weight: 800; }
++.nilo-home-hero::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 22px #C9A24A18; }
++.nilo-home-cards > section { animation: nilo-enter 180ms ease-out both; }
++@media (prefers-reduced-motion: reduce) { .nilo-page-enter, .nilo-home-cards > section { animation: none; } button, [role="button"], a[href], tr.cursor-pointer { transition-duration: 0ms !important; } button:not(:disabled):active, [role="button"]:active, a[href]:active, tr.cursor-pointer:active { transform: none; } }
++
++/* Keep action labels and mobile compact header readable without wrapping. */
++.nilo-scroll-tabs > button svg { flex-shrink: 0; }
++@media (max-width: 420px) { .nilo-xp-ring .nilo-avatar-md { width: 86px; } }
+diff --git a/src/types/nilo.ts b/src/types/nilo.ts
+index 895b2cb..5ec9969 100644
+--- a/src/types/nilo.ts
++++ b/src/types/nilo.ts
+@@ -114,6 +114,7 @@ export interface OtherAssetItem {
+ 
+ export interface Asset {
+   ticker: string;
++  logoUrl?: string;
+   name: string;
+   assetClass: AssetClass;
+   sector: SectorCategory;
