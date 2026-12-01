@@ -1,11 +1,17 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
 import { GoogleAuthProvider, getAuth, type Auth } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+};
 
 let authInstance: Auth | null = null;
 let googleProviderInstance: GoogleAuthProvider | null = null;
 
 try {
+  if (!firebaseConfig.apiKey || !firebaseConfig.projectId || !firebaseConfig.appId) throw new Error('Firebase não configurado');
   const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
   authInstance = getAuth(app);
   googleProviderInstance = new GoogleAuthProvider();
