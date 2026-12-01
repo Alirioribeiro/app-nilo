@@ -12,7 +12,7 @@ import {
   getOrCreateUser,
   getUserStateByUid,
   listCommunityPosts,
-  togglePostLike,
+  setPostLike,
   upsertUserStateByUid,
 } from './src/db/users.ts';
 import { type AuthenticatedRequest, optionalAuth, requireAuth } from './src/middleware/auth.ts';
@@ -571,12 +571,13 @@ async function startServer() {
         res.status(400).json({ error: 'Identificador inválido.' });
         return;
       }
-      const result = await togglePostLike(user.uid, user.email, user.name, postId);
+      if (typeof req.body?.liked !== 'boolean') { res.status(400).json({error:'Informe liked como booleano'}); return; }
+      const result = await setPostLike(user.uid, user.email, user.name, postId, req.body.liked);
       if (!result) {
         res.status(404).json({ error: 'Publicação não encontrada.' });
         return;
       }
-      res.json({ likes: result.likes, likedByMe: result.userLiked });
+      res.json({ likes: result.likes, likedByMe: result.likedByMe });
     } catch {
       res.status(503).json({ error: 'Nuvem indisponível' });
     }
