@@ -23,7 +23,6 @@ async function verifyAvatar() {
  const mobile=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block',reducedMotion:'reduce'});
  try {
   const p=await mobile.newPage();p.setDefaultTimeout(30000);await p.goto(base);
-  const verifyPortrait = async () => {
     const nav=p.getByRole('navigation',{name:'Navegação principal'});
   const photo=p.locator('img[src^="/mascote/nilo-minimal-"]').first();
   const verifyImage=async()=>{
