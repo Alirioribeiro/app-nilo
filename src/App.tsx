@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { auth } from './lib/firebase';
 import { ChevronLeft } from 'lucide-react';
 import { FEATURES } from './config/features';
 import { INITIAL_STATE } from './data/initialState';
@@ -27,11 +29,9 @@ import {
   clearAuthSession,
   clearUserState,
   hydrateNiloState,
-  loadAuthSession,
   loadQuotesCache,
   loadUserState,
   saveUserState,
-  startLocalProfileSession,
 } from './services/storage';
 import {
   CLOUD_ENABLED,
@@ -82,15 +82,29 @@ function applyQuotesMapToState(
 }
 
 export default function App() {
-  const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadAuthSession());
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const activeUid = authSession?.uid ?? GUEST_UID;
 
   const [state, setState] = useState<NiloAppState>(() => {
-    const initialUid = loadAuthSession()?.uid ?? GUEST_UID;
+    const initialUid = GUEST_UID;
     const loaded = loadUserState(initialUid);
     const cachedQuotes = loadQuotesCache();
     return applyQuotesMapToState({ ...loaded, theme: 'light' }, cachedQuotes.quotes);
   });
+
+  useEffect(() => {
+    clearAuthSession();
+    if (!auth) return;
+    return onAuthStateChanged(auth, user => {
+      const uid = user?.uid ?? GUEST_UID;
+      setState({ ...loadUserState(uid), theme: 'light' });
+      setAuthSession(user ? {
+        uid: user.uid, name: user.displayName || 'Investidor',
+        email: user.email || '', provider: user.providerData.some(p => p.providerId === 'google.com') ? 'google' : 'email',
+        createdAt: new Date().toISOString(),
+      } : null);
+    });
+  }, []);
 
   const [activeTab, setActiveTab] = useState<MainTab>('inicio');
   const [financasSubTab, setFinancasSubTab] = useState<FinancasSubTab>('visao');
@@ -509,25 +523,26 @@ export default function App() {
     }));
   };
 
-  const handleSaveLocalProfile = async (name: string, email?: string) => {
-    setAuthError('');
-    const { session, state: nextState } = startLocalProfileSession(name, email);
-    setAuthSession(session);
-    setState({ ...nextState, theme: 'light' });
+  const handleSaveLocalProfile = async (_name: string, _email?: string) => {
+    setAuthModalOpen(false);
   };
 
   const handleSignOutLocal = async () => {
     setAuthError('');
+    if (auth) await signOut(auth);
     clearAuthSession();
     setAuthSession(null);
+    setState({ ...loadUserState(GUEST_UID), theme: 'light' });
   };
 
   const handleDeleteAllAccountData = async () => {
     setAuthError('');
     if (CLOUD_ENABLED) {
-      await deleteCloudState();
+      const result = await deleteCloudState();
+      if (authSession && !result.ok) { setAuthError('Não foi possível excluir a conta remota.'); return; }
     }
     clearUserState(activeUid);
+    if (auth) await signOut(auth);
     clearAuthSession();
     setAuthSession(null);
     setState(INITIAL_STATE);
