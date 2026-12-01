@@ -172,7 +172,7 @@ export default function App() {
       if (cancelled || auth?.currentUser?.uid !== uid) return;
       if (!res.ok || !res.data) { setSyncStatus(res.message); return; }
       const remote = res.data.state;
-      if (remote && JSON.stringify(hydrateNiloState(remote)) !== JSON.stringify(stateRef.current)) {
+      if (remote && JSON.stringify({ ...hydrateNiloState(remote), theme: 'light' }) !== JSON.stringify(stateRef.current)) {
         setRemoteConflict(true);
         setSyncStatus('Dados locais e remotos diferentes. Exporte o backup antes de restaurar a nuvem.');
         return;
