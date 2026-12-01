@@ -1,9 +1,13 @@
 node_modules/
 build/
 dist/
+dev-dist/
+server.js
 coverage/
+.aistudio/
 .DS_Store
 *.log
+*.zip
 .env*
 !.env.example
 

@@ -1,21 +1,28 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Banknote,
   BarChart3,
   Briefcase,
   Calculator,
   ChevronRight,
   Compass,
-  Edit3,
+  Crosshair,
+  Flag,
   Heart,
+  type LucideIcon,
   PauseCircle,
+  Pencil,
   PlayCircle,
   Plus,
-  Radar,
   RefreshCw,
   Search,
   Sparkles,
+  TrendingDown,
   TrendingUp,
+  Zap,
 } from 'lucide-react';
 import {
   Asset,
@@ -37,9 +44,12 @@ import {
   scoreAssetsForAporte,
 } from '../utils/finance';
 import { CalculatorsPanel, CalculatorId } from './CalculatorsPanel';
-import { AllocationDonut, TrendAreaChart } from './Charts';
+import { AllocationDonut, NILO_CHART_COLORS, TrendAreaChart } from './Charts';
 import { useOnlineStatus } from './PWAInstallButton';
 import { StrategiesPanel } from './StrategiesPanel';
+import { RendaVariavelView } from './RendaVariavelView';
+import { CLOUD_ENABLED } from '../services/cloud';
+import { AvatarPortrait } from './AvatarPortrait';
 
 export type InvestirSubTab =
   | 'hub'
@@ -49,7 +59,9 @@ export type InvestirSubTab =
   | 'motor'
   | 'rankings'
   | 'estrategias'
-  | 'calculadoras';
+  | 'calculadoras'
+  | 'ferramentas'
+  | 'renda_variavel';
 
 interface InvestirViewProps {
   state: NiloAppState;
@@ -62,7 +74,7 @@ interface InvestirViewProps {
   onTogglePaused: (ticker: string) => void;
   onUpdateAsset: (asset: Asset) => void;
   onAddAsset: (asset: Asset) => void;
-  onAddPortfolioTx: (tx: Omit<PortfolioTransaction, 'id'>) => boolean;
+  onAddPortfolioTx: (tx: Omit<PortfolioTransaction, 'id'>) => void;
   onAddDividend: (d: Omit<DividendRecord, 'id'>) => void;
   onAddSnapshot: (month: string, marketValue: number, invested: number) => void;
   onUpdateValuationSettings: (s: ValuationSettings) => void;
@@ -72,6 +84,29 @@ interface InvestirViewProps {
   onRefreshQuotes?: () => void;
   onImportLiveTicker?: (ticker: string) => Promise<boolean>;
 }
+
+const SignedPercentBadge: React.FC<{
+  value: number;
+  hideValues?: boolean;
+  className?: string;
+}> = ({ value, hideValues = false, className = 'text-xs font-bold' }) => {
+  const isPositive = value >= 0;
+  const formatted = formatPercent(value, true, hideValues).replace(/^-/, '−');
+  return (
+    <span
+      className={`inline-flex items-center gap-0.5 nilo-numero ${
+        isPositive ? 'text-positivo' : 'text-negativo'
+      } ${className}`}
+    >
+      {isPositive ? (
+        <ArrowUp size={12} aria-hidden="true" className="shrink-0" />
+      ) : (
+        <ArrowDown size={12} aria-hidden="true" className="shrink-0" />
+      )}
+      <span>{formatted}</span>
+    </span>
+  );
+};
 
 export const InvestirView: React.FC<InvestirViewProps> = ({
   state,
@@ -109,6 +144,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
   const [availableCash, setAvailableCash] = useState(1200);
   const [calcTarget, setCalcTarget] = useState<CalculatorId>('juros_compostos');
+  const [isPremium, setIsPremium] = useState(false);
 
   const [showNewAssetForm, setShowNewAssetForm] = useState(false);
   const [newAssetDraft, setNewAssetDraft] = useState({
@@ -266,40 +302,147 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
   const radarAssets = state.assets.filter((a) => state.radar.includes(a.ticker));
   const favoriteAssets = state.assets.filter((a) => state.favorites.includes(a.ticker));
 
-  const navButtons: { id: InvestirSubTab; label: string }[] = [
-    { id: 'hub', label: 'Central' },
-    { id: 'carteira', label: 'Carteira' },
-    { id: 'motor', label: 'Aportes' },
-    { id: 'buscar', label: 'Buscar' },
-    { id: 'rankings', label: 'Rankings' },
-    { id: 'estrategias', label: 'Estratégias' },
-    { id: 'calculadoras', label: 'Calculadoras' },
+  const effectiveSubTab: InvestirSubTab =
+    subTab === 'ferramentas' ? 'buscar' : subTab;
+
+  const isFerramentasTab =
+    effectiveSubTab === 'buscar' ||
+    effectiveSubTab === 'ficha' ||
+    effectiveSubTab === 'motor' ||
+    effectiveSubTab === 'estrategias' ||
+    effectiveSubTab === 'calculadoras';
+
+  const navButtons: {
+    id: InvestirSubTab;
+    label: string;
+    Icon: LucideIcon;
+    active: boolean;
+  }[] = [
+    { id: 'hub', label: 'Central', Icon: Compass, active: effectiveSubTab === 'hub' },
+    { id: 'carteira', label: 'Carteira', Icon: Briefcase, active: effectiveSubTab === 'carteira' },
+    { id: 'renda_variavel', label: 'Renda Variável', Icon: TrendingUp, active: effectiveSubTab === 'renda_variavel' },
+    { id: 'buscar', label: 'Ferramentas', Icon: Calculator, active: isFerramentasTab },
+    { id: 'rankings', label: 'Rankings', Icon: BarChart3, active: effectiveSubTab === 'rankings' },
   ];
 
+  const toolButtons: {
+    id: InvestirSubTab;
+    label: string;
+    Icon: LucideIcon;
+  }[] = [
+    { id: 'buscar', label: 'Buscar ativos', Icon: Search },
+    { id: 'motor', label: 'Motor de Aportes', Icon: Sparkles },
+    { id: 'estrategias', label: 'Estratégias', Icon: TrendingUp },
+    { id: 'calculadoras', label: 'Calculadoras', Icon: Calculator },
+  ];
+
+  const investirGrid: {
+    label: string;
+    Icon: LucideIcon;
+    accentGold?: boolean;
+    onClick: () => void;
+  }[] = [
+    {
+      label: 'Mercado',
+      Icon: TrendingUp,
+      accentGold: true,
+      onClick: () => onChangeSubTab('buscar'),
+    },
+    {
+      label: 'Carteira',
+      Icon: Briefcase,
+      onClick: () => {
+        setCarteiraTab('resumo');
+        onChangeSubTab('carteira');
+      },
+    },
+    {
+      label: 'Proventos',
+      Icon: Banknote,
+      accentGold: true,
+      onClick: () => {
+        setCarteiraTab('proventos');
+        onChangeSubTab('carteira');
+      },
+    },
+    {
+      label: 'Análise Nilo',
+      Icon: Sparkles,
+      accentGold: true,
+      onClick: () => onChangeSubTab('rankings'),
+    },
+    {
+      label: 'Raio-X',
+      Icon: Search,
+      onClick: () => openAssetSheet(selectedTicker),
+    },
+    {
+      label: 'Radar',
+      Icon: Crosshair,
+      onClick: () =>
+        document.getElementById('radar-nilo')?.scrollIntoView({ behavior: 'smooth' }),
+    },
+    {
+      label: 'Fusion',
+      Icon: Zap,
+      accentGold: true,
+      onClick: () => onChangeSubTab('motor'),
+    },
+    {
+      label: 'Aportes',
+      Icon: BarChart3,
+      accentGold: true,
+      onClick: () => onChangeSubTab('renda_variavel'),
+    },
+    {
+      label: 'Estratégias',
+      Icon: Flag,
+      onClick: () => onChangeSubTab('estrategias'),
+    },
+  ];
+
+  const cardSurface = 'rounded-[16px] bg-superficie border border-divisor p-5';
+  const inputSurface =
+    'min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto placeholder:text-texto-secundario focus:outline-none focus:ring-2 focus:ring-acao';
+  const isReturnPositive = portfolio.totalReturnPct >= 0;
+  const isProfitPositive = portfolio.totalProfitLoss >= 0;
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div>
-          <h1 className="font-display text-2xl font-extrabold text-[#03454F] dark:text-white leading-tight">
-            Investir
+    <div className="w-full max-w-[1120px] mx-auto space-y-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="text-[34px] font-bold tracking-tight text-texto leading-tight">
+            INVESTIR
           </h1>
-          <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
-            Analise, compare e acompanhe ativos da B3.
+          <p className="text-[13px] text-texto-secundario">
+            Construa seu patrimônio com estratégia, análise e o apoio do Nilo.
           </p>
         </div>
 
         {onRefreshQuotes && (
           <button
             type="button"
-            disabled={!online || quotesSyncing}
+            disabled={!CLOUD_ENABLED || !online || quotesSyncing}
             onClick={onRefreshQuotes}
-            className="min-h-[48px] sm:min-h-[38px] px-4 py-1.5 rounded-full bg-[#EEF6F7] dark:bg-[#083842] border border-[#E2EFF0] dark:border-[#0E4A54] text-[11px] font-bold text-[#03454F] dark:text-[#E4F5F6] flex items-center gap-1.5 hover:bg-[#D2F5F7] dark:hover:bg-[#0B4A56] disabled:opacity-65 transition-colors"
-            title={online ? 'Atualizar cotações B3 via Yahoo Finance' : 'Modo offline — últimas cotações salvas'}
+            className="nilo-botao min-h-[44px] px-4 py-1.5 rounded-full bg-superficie border border-divisor text-[12px] font-semibold text-petroleo inline-flex items-center gap-1.5 hover:border-acao/50 disabled:opacity-65 transition-colors"
+            title={
+              !online
+                ? 'Sem conexão — usando última cotação salva'
+                : !CLOUD_ENABLED
+                ? 'Cotações online: Disponível em breve'
+                : 'Atualizar cotações B3 com cache local'
+            }
           >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#007E89] dark:text-[#00D2D6] ${quotesSyncing ? 'animate-spin' : ''}`} />
+            <RefreshCw
+              size={16}
+              className={`text-acao shrink-0 ${quotesSyncing ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
             <span>
               {!online
-                ? 'Offline · Cache local'
+                ? 'Sem conexão'
+                : !CLOUD_ENABLED
+                ? 'B3 · Local'
                 : quotesSyncing
                 ? 'Atualizando B3...'
                 : lastQuotesSyncAt
@@ -308,95 +451,149 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
             </span>
           </button>
         )}
-      </div>
+      </header>
 
-      {/* Barra de sub-abas */}
-      <div className="p-1 rounded-2xl bg-[#EEF6F7] dark:bg-[#032930] border border-[#E2EFF0] dark:border-[#0E4A54] flex flex-wrap sm:grid sm:grid-cols-7 lg:flex lg:flex-wrap lg:bg-transparent lg:dark:bg-transparent lg:border-0 lg:p-0 items-center gap-1 lg:gap-2">
-        {navButtons.map((b) => (
+      {/* SegmentedTabs roláveis com altura 44px */}
+      <div
+        role="tablist"
+        aria-label="Seções de Investir"
+        className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1"
+      >
+        {navButtons.map(({ id, label, Icon, active }) => (
           <button
-            key={b.id}
+            key={id}
             type="button"
-            onClick={() => onChangeSubTab(b.id)}
-            className={`min-h-[48px] sm:min-h-[38px] flex-1 min-w-[23%] sm:min-w-0 lg:flex-initial px-1.5 lg:px-4 py-1.5 lg:py-2 rounded-xl lg:rounded-full text-[11px] sm:text-xs font-bold text-center whitespace-nowrap truncate transition-all ${
-              subTab === b.id || (subTab === 'ficha' && b.id === 'buscar')
-                ? 'bg-[#007E89] text-white dark:bg-[#00B8BD] dark:text-[#022A31] shadow-xs'
-                : 'text-[#4E6F75] dark:text-[#9AC9CE] hover:bg-white/70 dark:hover:bg-[#05363F] lg:bg-white lg:dark:bg-[#052E36] lg:border lg:border-[#E2EFF0] lg:dark:border-[#0E4A54]'
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChangeSubTab(id)}
+            className={`nilo-botao min-h-[44px] h-11 px-4 rounded-xl text-[13px] font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao ${
+              active
+                ? 'bg-petroleo text-white'
+                : 'bg-superficie-suave text-texto hover:bg-divisor'
             }`}
           >
-            {b.label}
+            <Icon size={20} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
+            <span>{label}</span>
           </button>
         ))}
       </div>
 
-      {subTab === 'hub' && (
-        <div className="space-y-4">
-          {/* Ações circulares estilo Nubank + Barra Carteira */}
-          <div className="rounded-[24px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] py-4 space-y-4 shadow-[0_2px_10px_rgba(3,69,79,0.03)]">
-            <div className="flex items-start gap-3.5 sm:gap-5 overflow-x-auto no-scrollbar px-4">
-              {[
-                { id: 'buscar' as const, label: 'Buscar', Icon: Search },
-                { id: 'carteira' as const, label: 'Carteira', Icon: Briefcase },
-                { id: 'motor' as const, label: 'Aportes', Icon: Sparkles },
-                { id: 'rankings' as const, label: 'Rankings', Icon: BarChart3 },
-                { id: 'estrategias' as const, label: 'Estratégias', Icon: Compass },
-                { id: 'calculadoras' as const, label: 'Calculadoras', Icon: Calculator },
-              ].map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onChangeSubTab(id)}
-                  className="flex flex-col items-center gap-2 shrink-0 min-w-[68px] min-h-[48px] group"
-                >
-                  <span className="w-[62px] h-[62px] rounded-full bg-[#EEF6F7] dark:bg-[#083842] border border-[#E2EFF0] dark:border-[#0E4A54] group-hover:bg-[#D2F5F7] dark:group-hover:bg-[#0B4A56] text-[#03454F] dark:text-[#00D2D6] flex items-center justify-center transition-all group-active:scale-95">
-                    <Icon className="w-6 h-6" />
-                  </span>
-                  <span className="text-xs font-bold text-[#03454F] dark:text-white text-center whitespace-nowrap">
-                    {label}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <div className="px-4">
+      {/* Sub-barra de Ferramentas (quando na aba Ferramentas) */}
+      {isFerramentasTab && (
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+          {toolButtons.map(({ id, label, Icon }) => {
+            const active =
+              effectiveSubTab === id || (effectiveSubTab === 'ficha' && id === 'buscar');
+            return (
               <button
+                key={id}
                 type="button"
-                onClick={() => onChangeSubTab('carteira')}
-                className="w-full min-h-[54px] rounded-2xl bg-[#EEF6F7] dark:bg-[#083842] hover:bg-[#E1F0F2] dark:hover:bg-[#0B4A56] border border-[#E2EFF0] dark:border-[#0E4A54] px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors"
+                onClick={() => onChangeSubTab(id)}
+                className={`nilo-botao min-h-[44px] h-11 px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'bg-petroleo text-white'
+                    : 'bg-superficie-suave text-texto hover:bg-divisor'
+                }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <Briefcase className="w-5 h-5 text-[#007E89] dark:text-[#00D2D6] shrink-0" />
-                  <span className="text-sm font-extrabold text-[#03454F] dark:text-white truncate">
-                    Minha Carteira & Proventos
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                  <span className="text-xs font-bold text-[#4E6F75] dark:text-[#9AC9CE]">
-                    {formatBRL(portfolio.totalMarketValue, state.hideValues)}
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-[#4E6F75] dark:text-[#9AC9CE]" />
-                </div>
+                <Icon size={16} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
+                <span>{label}</span>
               </button>
+            );
+          })}
+        </div>
+      )}
+
+      {effectiveSubTab === 'hub' && (
+        <div className="space-y-4">
+          {/* Cartão de resumo em petróleo (#03454F) */}
+          <button
+            type="button"
+            onClick={() => onChangeSubTab('carteira')}
+            className="nilo-botao w-full rounded-[16px] bg-petroleo text-white p-5 text-left border border-petroleo-medio focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dourado"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[13px] font-medium text-white/85">
+                <TrendingUp size={20} strokeWidth={1.9} className="text-dourado" aria-hidden="true" />
+                <span>Patrimônio investido</span>
+              </div>
+              <ChevronRight size={20} className="text-white/80" aria-hidden="true" />
             </div>
+            <p className="mt-2 text-[30px] sm:text-[34px] font-bold tracking-tight text-white nilo-numero leading-tight">
+              {formatBRL(portfolio.totalMarketValue, state.hideValues)}
+            </p>
+            <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 border border-white/20 px-3 py-1 text-[12px] font-semibold text-white nilo-numero">
+              {isReturnPositive ? (
+                <TrendingUp size={14} aria-hidden="true" />
+              ) : (
+                <TrendingDown size={14} aria-hidden="true" />
+              )}
+              <span>
+                {formatPercent(portfolio.totalReturnPct, true, state.hideValues).replace(/^-/, '−')}{' '}
+                acumulado
+              </span>
+            </div>
+          </button>
+
+          {/* Grade 3x3 Investir */}
+          <div className="grid grid-cols-3 gap-2.5">
+            {investirGrid.map(({ label, Icon, accentGold, onClick }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={onClick}
+                className="nilo-cartao nilo-botao p-3 flex flex-col items-center justify-center gap-2 min-h-[88px] hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
+              >
+                <Icon
+                  size={24}
+                  strokeWidth={1.9}
+                  aria-hidden="true"
+                  className={accentGold ? 'text-dourado-texto' : 'text-petroleo'}
+                />
+                <span className="text-[11.5px] font-semibold text-texto text-center leading-tight line-clamp-1">
+                  {label}
+                </span>
+              </button>
+            ))}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Oportunidades do Radar (lista hairline limpa com círculos sólidos) */}
-            <div className="rounded-[24px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-2 shadow-[0_2px_10px_rgba(3,69,79,0.03)]">
+          {/* Card Radar Nilo */}
+          <button
+            type="button"
+            onClick={() => onChangeSubTab('buscar')}
+            className="nilo-cartao nilo-botao w-full p-4 flex items-center justify-between gap-3 text-left hover:border-acao/40"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-10 h-10 rounded-xl bg-superficie-suave border border-borda-sutil flex items-center justify-center text-acao shrink-0">
+                <Crosshair size={22} strokeWidth={1.9} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[14px] font-bold text-texto">Radar Nilo</p>
+                <p className="text-[12px] text-texto-secundario truncate">
+                  {radarAssets.length} oportunidades monitoradas no seu perfil.
+                </p>
+              </div>
+            </div>
+            <ChevronRight size={18} className="text-texto-secundario shrink-0" aria-hidden="true" />
+          </button>
+
+          <div id="radar-nilo" className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Oportunidades do Radar */}
+            <div className={`${cardSurface} space-y-2`}>
               <button
                 type="button"
                 onClick={() => onChangeSubTab('buscar')}
-                className="w-full flex items-center justify-between min-h-[44px] sm:min-h-[32px]"
+                className="w-full flex items-center justify-between min-h-[44px]"
               >
                 <div className="flex items-center gap-2.5">
-                  <Radar className="w-5 h-5 text-[#007E89] dark:text-[#00D2D6]" />
-                  <h2 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
+                  <Crosshair size={22} strokeWidth={1.9} className="text-acao" aria-hidden="true" />
+                  <h2 className="font-display text-base font-bold text-texto">
                     Oportunidades do Radar
                   </h2>
                 </div>
-                <ChevronRight className="w-5 h-5 text-[#4E6F75] dark:text-[#9AC9CE]" />
+                <ChevronRight size={18} className="text-texto-secundario" aria-hidden="true" />
               </button>
 
-              <ul className="divide-y divide-[#E2EFF0] dark:divide-[#0E4A54]">
+              <ul className="divide-y divide-borda-sutil">
                 {radarAssets.map((a) => {
                   const val = evaluateAssetValuation(a, state.valuationSettings);
                   return (
@@ -407,34 +604,26 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                         className="w-full min-h-[60px] py-3 flex items-center justify-between gap-3 text-left hover:opacity-85 transition-opacity"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-11 h-11 rounded-full bg-[#007E89] dark:bg-[#00B8BD] text-white dark:text-[#022A31] font-display text-[11px] font-extrabold flex items-center justify-center shrink-0">
+                          <span className="w-11 h-11 rounded-full bg-petroleo text-white font-display text-[11px] font-bold flex items-center justify-center shrink-0">
                             {a.ticker}
                           </span>
                           <div className="min-w-0">
-                            <p className="font-display text-sm font-extrabold text-[#03454F] dark:text-white truncate">
+                            <p className="font-display text-sm font-bold text-texto truncate">
                               {a.name}
                             </p>
-                            <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE] truncate">
+                            <p className="text-xs text-texto-secundario truncate">
                               {val.verdict} · {a.assetClass}
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                        <div className="flex items-center gap-2 shrink-0 nilo-numero">
                           <div className="text-right">
-                            <p className="text-sm font-extrabold text-[#03454F] dark:text-white">
+                            <p className="text-sm font-bold text-texto">
                               {formatBRL(a.price)}
                             </p>
-                            <p
-                              className={`text-xs font-bold ${
-                                a.dayChangePct >= 0
-                                  ? 'text-emerald-600 dark:text-emerald-300'
-                                  : 'text-rose-600 dark:text-rose-300'
-                              }`}
-                            >
-                              {formatPercent(a.dayChangePct, true)}
-                            </p>
+                            <SignedPercentBadge value={a.dayChangePct} />
                           </div>
-                          <ChevronRight className="w-4 h-4 text-[#4E6F75] dark:text-[#9AC9CE]" />
+                          <ChevronRight size={16} className="text-texto-secundario" aria-hidden="true" />
                         </div>
                       </button>
                     </li>
@@ -448,41 +637,41 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeSubTab('estrategias')}
-                className="w-full rounded-[24px] bg-white dark:bg-[#052E36] hover:bg-[#F7FBFB] dark:hover:bg-[#073A44] p-5 text-left border border-[#E2EFF0] dark:border-[#0E4A54] shadow-[0_2px_10px_rgba(3,69,79,0.03)] transition-all active:scale-[0.99]"
+                className="nilo-cartao nilo-botao w-full p-5 text-left hover:border-acao/50"
               >
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-12 h-12 rounded-full bg-[#EEF6F7] dark:bg-[#083842] text-[#007E89] dark:text-[#00D2D6] flex items-center justify-center shrink-0">
-                      <TrendingUp className="w-6 h-6" />
+                    <div className="w-12 h-12 rounded-full bg-superficie-suave text-acao flex items-center justify-center shrink-0">
+                      <TrendingUp size={24} strokeWidth={1.9} aria-hidden="true" />
                     </div>
                     <div>
-                      <p className="text-xs text-[#007E89] dark:text-[#00D2D6] font-bold">
+                      <p className="text-xs text-acao font-bold">
                         Central Educacional
                       </p>
-                      <h2 className="font-display text-lg font-extrabold text-[#03454F] dark:text-white mt-0.5">
+                      <h2 className="font-display text-lg font-bold text-texto mt-0.5">
                         Estratégias de Investimento
                       </h2>
-                      <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE] mt-0.5">
+                      <p className="text-xs text-texto-secundario mt-0.5">
                         Monte, simule e otimize seus aportes por objetivo.
                       </p>
                     </div>
                   </div>
-                  <ChevronRight className="w-5 h-5 text-[#4E6F75] dark:text-[#9AC9CE] shrink-0" />
+                  <ChevronRight size={18} className="text-texto-secundario shrink-0" aria-hidden="true" />
                 </div>
               </button>
 
-              <div className="rounded-[24px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 shadow-[0_2px_10px_rgba(3,69,79,0.03)]">
+              <div className={cardSurface}>
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
-                    <Heart className="w-4 h-4 text-[#007E89] dark:text-[#00D2D6]" />
-                    <h3 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
+                    <Heart size={20} strokeWidth={1.9} className="text-acao" aria-hidden="true" />
+                    <h3 className="font-display text-base font-bold text-texto">
                       Favoritos ({favoriteAssets.length})
                     </h3>
                   </div>
                   <button
                     type="button"
                     onClick={() => onChangeSubTab('motor')}
-                    className="min-h-[48px] sm:min-h-[32px] px-2 text-xs font-bold text-[#007E89] dark:text-[#00D2D6] hover:underline flex items-center"
+                    className="min-h-[44px] px-2 text-xs font-bold text-acao hover:underline inline-flex items-center"
                   >
                     Simular aporte
                   </button>
@@ -493,7 +682,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                       key={a.ticker}
                       type="button"
                       onClick={() => openAssetSheet(a.ticker)}
-                      className="min-h-[48px] sm:min-h-[38px] px-3.5 py-1.5 rounded-full bg-[#EEF6F7] dark:bg-[#083842] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs font-extrabold text-[#03454F] dark:text-white hover:bg-[#D2F5F7] dark:hover:bg-[#0B4A56] transition-colors tabular-nums"
+                      className="nilo-botao min-h-[44px] px-3.5 py-1.5 rounded-full bg-superficie-suave text-xs font-bold text-texto hover:bg-divisor transition-colors nilo-numero"
                     >
                       {a.ticker} · {formatBRL(a.price)}
                     </button>
@@ -505,25 +694,29 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
         </div>
       )}
 
-      {subTab === 'buscar' && (
+      {effectiveSubTab === 'buscar' && (
         <div className="space-y-4">
-          <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 space-y-3 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+          <div className="rounded-[16px] bg-superficie border border-divisor p-4 space-y-3">
             <div className="flex flex-wrap gap-2.5">
               <div className="relative flex-1 min-w-0 w-full sm:w-auto sm:min-w-[220px]">
-                <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#4E6F75]" />
+                <Search
+                  size={18}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-texto-secundario"
+                  aria-hidden="true"
+                />
                 <input
                   type="text"
                   placeholder="Buscar por ticker, empresa ou setor..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full min-h-[48px] sm:min-h-[42px] pl-10 pr-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-sm"
+                  className={`w-full pl-10 pr-3 text-sm ${inputSurface}`}
                 />
               </div>
               <select
                 value={sectorFilter}
                 onChange={(e) => setSectorFilter(e.target.value)}
                 aria-label="Filtrar por setor"
-                className="min-h-[48px] sm:min-h-[42px] flex-1 sm:flex-initial px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs font-semibold"
+                className={`flex-1 sm:flex-initial font-semibold ${inputSurface}`}
               >
                 <option value="Todos">Todos os setores</option>
                 {sectorsList.map((s) => (
@@ -535,24 +728,24 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowNewAssetForm((v) => !v)}
-                className="min-h-[48px] sm:min-h-[42px] flex-1 sm:flex-initial justify-center px-3.5 rounded-xl bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                className="nilo-botao min-h-[44px] flex-1 sm:flex-initial justify-center px-4 rounded-xl bg-petroleo text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                <Plus className="w-4 h-4" />
-                Cadastrar ativo manual
+                <Plus size={18} aria-hidden="true" />
+                <span>Cadastrar ativo manual</span>
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
               {(['Todos', 'Ações', 'FIIs', 'ETFs', 'Renda Fixa', 'Internacional'] as const).map(
                 (cls) => (
                   <button
                     key={cls}
                     type="button"
                     onClick={() => setClassFilter(cls)}
-                    className={`min-h-[48px] sm:min-h-[36px] px-3 py-1 rounded-xl text-xs font-bold ${
+                    className={`nilo-botao min-h-[44px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                       classFilter === cls
-                        ? 'bg-[#033D46] text-white dark:bg-[#00B8BD] dark:text-[#022A31]'
-                        : 'bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-[#4E6F75] dark:text-[#9AC9CE]'
+                        ? 'bg-petroleo text-white'
+                        : 'bg-superficie-suave text-texto hover:bg-divisor'
                     }`}
                   >
                     {cls}
@@ -561,7 +754,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               )}
             </div>
 
-            <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE]">
+            <p className="text-[11px] text-texto-secundario">
               Transparência de dados: Ações, FIIs, ETFs e Tesouro exibem dados de referência editáveis manualmente. Investimentos internacionais diretos ainda não possuem integração automática.
             </p>
           </div>
@@ -590,7 +783,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   historyPoints: [{ label: 'Cadastro', value: price }],
                   dividendHistory: [],
                   risks: ['Ativo cadastrado manualmente pelo usuário.'],
-                  sectorNote: 'Verifique e atualize os dados periódicos conforme balanços oficiais da CVM/RI.',
+                  sectorNote:
+                    'Verifique e atualize os dados periódicos conforme balanços oficiais da CVM/RI.',
                 });
                 setShowNewAssetForm(false);
                 setNewAssetDraft({
@@ -605,7 +799,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 });
                 openAssetSheet(ticker);
               }}
-              className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 shadow-[0_2px_10px_rgba(3,61,70,0.04)]"
+              className="rounded-[16px] bg-superficie border border-divisor p-4 grid grid-cols-2 sm:grid-cols-4 gap-3"
             >
               <input
                 type="text"
@@ -613,7 +807,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 placeholder="Ticker (ex.: PETR4)"
                 value={newAssetDraft.ticker}
                 onChange={(e) => setNewAssetDraft({ ...newAssetDraft, ticker: e.target.value })}
-                className="min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs"
+                className={inputSurface}
               />
               <input
                 type="text"
@@ -621,14 +815,14 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 placeholder="Nome da empresa/ativo"
                 value={newAssetDraft.name}
                 onChange={(e) => setNewAssetDraft({ ...newAssetDraft, name: e.target.value })}
-                className="min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs"
+                className={inputSurface}
               />
               <select
                 value={newAssetDraft.assetClass}
                 onChange={(e) =>
                   setNewAssetDraft({ ...newAssetDraft, assetClass: e.target.value as AssetClass })
                 }
-                className="min-h-[48px] sm:min-h-[40px] px-2.5 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs"
+                className={inputSurface}
               >
                 <option value="Ações">Ações</option>
                 <option value="FIIs">FIIs</option>
@@ -643,7 +837,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 placeholder="Cotação (R$)"
                 value={newAssetDraft.price}
                 onChange={(e) => setNewAssetDraft({ ...newAssetDraft, price: e.target.value })}
-                className="min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs tabular-nums"
+                className={`${inputSurface} nilo-numero`}
               />
               <input
                 type="number"
@@ -651,7 +845,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 placeholder="DY 12m % (opcional)"
                 value={newAssetDraft.dy12m}
                 onChange={(e) => setNewAssetDraft({ ...newAssetDraft, dy12m: e.target.value })}
-                className="min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs tabular-nums"
+                className={`${inputSurface} nilo-numero`}
               />
               <input
                 type="number"
@@ -659,7 +853,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 placeholder="LPA (opcional)"
                 value={newAssetDraft.lpa}
                 onChange={(e) => setNewAssetDraft({ ...newAssetDraft, lpa: e.target.value })}
-                className="min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs tabular-nums"
+                className={`${inputSurface} nilo-numero`}
               />
               <input
                 type="number"
@@ -667,84 +861,113 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 placeholder="VPA (opcional)"
                 value={newAssetDraft.vpa}
                 onChange={(e) => setNewAssetDraft({ ...newAssetDraft, vpa: e.target.value })}
-                className="min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs tabular-nums"
+                className={`${inputSurface} nilo-numero`}
               />
               <button
                 type="submit"
-                className="min-h-[48px] sm:min-h-[40px] px-4 rounded-xl bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] text-xs font-bold"
+                className="nilo-botao min-h-[44px] px-4 rounded-xl bg-petroleo text-white text-xs font-bold"
               >
                 Salvar ativo
               </button>
             </form>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {filteredAssets.map((a) => {
-              const val = evaluateAssetValuation(a, state.valuationSettings);
-              return (
-                <button
-                  key={a.ticker}
-                  type="button"
-                  onClick={() => openAssetSheet(a.ticker)}
-                  className="min-h-[68px] rounded-[20px] bg-white dark:bg-[#052E36] hover:bg-[#EEF6F7] dark:hover:bg-[#074752] border border-[#E2EFF0] dark:border-[#0E4A54] p-3.5 text-left transition-colors flex items-center justify-between gap-3 shadow-[0_2px_10px_rgba(3,61,70,0.04)]"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-12 h-11 rounded-xl bg-[#D2F5F7] dark:bg-[#084A56] text-[#043840] dark:text-[#00D2D6] font-display text-[11px] font-extrabold flex items-center justify-center shrink-0">
-                      {a.ticker}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="font-display text-sm font-extrabold text-[#043840] dark:text-white truncate">
-                        {a.name}
-                      </p>
-                      <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE] truncate">
-                        {a.assetClass} · {a.sector}
-                      </p>
-                      <p className="text-[11px] font-bold text-[#007E89] dark:text-[#00D2D6] mt-0.5 truncate">
-                        {val.verdict}
-                        {a.dy12m ? ` · DY ${formatNumber(a.dy12m)}%` : ''}
-                        {a.pvp ? ` · P/VP ${formatNumber(a.pvp)}` : ''}
-                      </p>
+          {filteredAssets.length === 0 ? (
+            <div className={`${cardSurface} flex flex-col items-center gap-3 text-center py-8`}>
+              <AvatarPortrait
+                mood="focado"
+                size={52}
+                alt="Nilo focado na busca"
+              />
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-texto">
+                  Nenhum ativo encontrado para os filtros atuais
+                </p>
+                <p className="text-xs text-texto-secundario">
+                  Ajuste o termo buscado ou limpe os filtros de classe e setor.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setClassFilter('Todos');
+                  setSectorFilter('Todos');
+                }}
+                className="nilo-botao min-h-[44px] px-4 rounded-full bg-superficie-suave text-petroleo text-xs font-bold"
+              >
+                Limpar filtros
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              {filteredAssets.map((a) => {
+                const val = evaluateAssetValuation(a, state.valuationSettings);
+                return (
+                  <button
+                    key={a.ticker}
+                    type="button"
+                    onClick={() => openAssetSheet(a.ticker)}
+                    className="nilo-cartao nilo-botao min-h-[72px] p-3.5 text-left hover:border-acao/50 transition-colors flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-12 h-11 rounded-xl bg-superficie-suave text-petroleo font-display text-[11px] font-bold flex items-center justify-center shrink-0">
+                        {a.ticker}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-display text-sm font-bold text-texto truncate">
+                          {a.name}
+                        </p>
+                        <p className="text-[11px] text-texto-secundario truncate">
+                          {a.assetClass} · {a.sector}
+                        </p>
+                        <p className="text-[11px] font-bold text-acao mt-0.5 truncate">
+                          {val.verdict}
+                          {a.dy12m ? ` · DY ${formatNumber(a.dy12m)}%` : ''}
+                          {a.pvp ? ` · P/VP ${formatNumber(a.pvp)}` : ''}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <div className="text-right shrink-0 tabular-nums">
-                    <p className="font-display text-sm font-extrabold text-[#043840] dark:text-white">
-                      {formatBRL(a.price)}
-                    </p>
-                    <p
-                      className={`text-xs font-bold ${
-                        a.dayChangePct >= 0
-                          ? 'text-emerald-600 dark:text-emerald-300'
-                          : 'text-rose-600 dark:text-rose-300'
-                      }`}
-                    >
-                      {formatPercent(a.dayChangePct, true)}
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+                    <div className="text-right shrink-0 nilo-numero">
+                      <p className="font-display text-sm font-bold text-texto">
+                        {formatBRL(a.price)}
+                      </p>
+                      <SignedPercentBadge value={a.dayChangePct} />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {onImportLiveTicker &&
             /^[A-Z]{4}\d{1,2}[A-Z]?$/.test(searchQuery.trim().toUpperCase()) &&
             !state.assets.some((a) => a.ticker === searchQuery.trim().toUpperCase()) && (
-              <div className="rounded-[20px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 flex flex-wrap items-center justify-between gap-3 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-                <div>
-                  <p className="text-xs font-extrabold text-[#043840] dark:text-white">
+              <div className="rounded-[16px] bg-superficie border border-divisor p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-texto">
                     Ativo {searchQuery.trim().toUpperCase()} não está na lista local
                   </p>
-                  <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE]">
-                    {online
-                      ? 'Toque ao lado para importar cotação e variação da B3 via Yahoo Finance (pode haver atraso).'
-                      : 'Conecte-se à internet para importar novos tickers da B3.'}
+                  <p className="text-[11px] text-texto-secundario">
+                    {!online
+                      ? 'Sem conexão com a internet. Use "Cadastrar ativo manual" acima.'
+                      : !CLOUD_ENABLED
+                      ? 'Consulta automática B3: Disponível em breve. Use "Cadastrar ativo manual" acima.'
+                      : 'Toque ao lado para buscar cotação e variação da B3 com cache local.'}
                   </p>
                   {importError && (
-                    <p className="text-[11px] text-rose-600 dark:text-rose-300 mt-1 font-semibold">{importError}</p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <AvatarPortrait mood="surpreso" size={32} alt="Nilo surpreso" />
+                      <p className="text-[11px] text-negativo font-semibold inline-flex items-center gap-1">
+                        <AlertCircle size={14} aria-hidden="true" />
+                        <span>{importError}</span>
+                      </p>
+                    </div>
                   )}
                 </div>
                 <button
                   type="button"
-                  disabled={!online || importingTicker}
+                  disabled={!CLOUD_ENABLED || !online || importingTicker}
                   onClick={async () => {
                     const tk = searchQuery.trim().toUpperCase();
                     setImportError('');
@@ -759,12 +982,22 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                       setImportError(`Não encontramos cotação ativa na B3 para ${tk}.`);
                     }
                   }}
-                  className="min-h-[48px] sm:min-h-[40px] px-4 py-2 rounded-xl bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] text-xs font-extrabold flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 transition-opacity shrink-0"
+                  className="nilo-botao min-h-[44px] px-4 py-2 rounded-xl bg-petroleo text-white text-xs font-bold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-60 transition-opacity shrink-0"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${importingTicker ? 'animate-spin' : ''}`} />
-                  {importingTicker
-                    ? 'Buscando...'
-                    : `Buscar ${searchQuery.trim().toUpperCase()} na B3`}
+                  <RefreshCw
+                    size={16}
+                    className={importingTicker ? 'animate-spin' : ''}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {!online
+                      ? 'Sem conexão'
+                      : !CLOUD_ENABLED
+                      ? 'Disponível em breve'
+                      : importingTicker
+                      ? 'Buscando...'
+                      : `Buscar ${searchQuery.trim().toUpperCase()} na B3`}
+                  </span>
                 </button>
               </div>
             )}
@@ -773,33 +1006,28 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
       {subTab === 'ficha' && selectedAsset && (
         <div className="space-y-4">
-          <div className="rounded-[24px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+          <div className={`${cardSurface} space-y-4`}>
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <p className="text-xs text-[#007E89] dark:text-[#00D2D6] font-bold">
+                <p className="text-xs text-acao font-bold">
                   {selectedAsset.assetClass} · {selectedAsset.sector}
                 </p>
-                <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-[#043840] dark:text-white mt-0.5">
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-texto mt-0.5">
                   {selectedAsset.ticker}{' '}
-                  <span className="font-semibold text-base sm:text-lg text-[#4E6F75] dark:text-[#9AC9CE]">
+                  <span className="font-semibold text-base sm:text-lg text-texto-secundario">
                     · {selectedAsset.name}
                   </span>
                 </h2>
-                <div className="mt-2 flex items-baseline gap-3 tabular-nums">
-                  <span className="font-display text-3xl font-extrabold text-[#043840] dark:text-white">
+                <div className="mt-2 flex items-baseline gap-3 nilo-numero">
+                  <span className="font-display text-3xl font-bold text-texto">
                     {formatBRL(selectedAsset.price)}
                   </span>
-                  <span
-                    className={`text-sm font-bold ${
-                      selectedAsset.dayChangePct >= 0
-                        ? 'text-emerald-600 dark:text-emerald-300'
-                        : 'text-rose-600 dark:text-rose-300'
-                    }`}
-                  >
-                    {formatPercent(selectedAsset.dayChangePct, true)}
-                  </span>
+                  <SignedPercentBadge
+                    value={selectedAsset.dayChangePct}
+                    className="text-sm font-bold"
+                  />
                 </div>
-                <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE] mt-1">
+                <p className="text-[11px] text-texto-secundario mt-1">
                   Fonte: {selectedAsset.source} · Atualizado em {selectedAsset.updatedAt}
                 </p>
               </div>
@@ -808,49 +1036,55 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onToggleFavorite(selectedAsset.ticker)}
-                  className={`min-h-[48px] sm:min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                  className={`nilo-botao min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                     state.favorites.includes(selectedAsset.ticker)
-                      ? 'bg-[#033D46] text-white dark:bg-[#00B8BD] dark:text-[#022A31]'
-                      : 'bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-[#043840] dark:text-[#E4F5F6] hover:bg-[#E5F3F4]'
+                      ? 'bg-petroleo text-white'
+                      : 'bg-superficie-suave text-texto hover:bg-divisor'
                   }`}
                 >
-                  <Heart className="w-4 h-4" />
-                  {state.favorites.includes(selectedAsset.ticker) ? 'Favorito' : 'Favoritar'}
+                  <Heart size={16} aria-hidden="true" />
+                  <span>
+                    {state.favorites.includes(selectedAsset.ticker) ? 'Favorito' : 'Favoritar'}
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onToggleRadar(selectedAsset.ticker)}
-                  className={`min-h-[48px] sm:min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                  className={`nilo-botao min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                     state.radar.includes(selectedAsset.ticker)
-                      ? 'bg-[#033D46] text-white dark:bg-[#00B8BD] dark:text-[#022A31]'
-                      : 'bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-[#043840] dark:text-[#E4F5F6] hover:bg-[#E5F3F4]'
+                      ? 'bg-petroleo text-white'
+                      : 'bg-superficie-suave text-texto hover:bg-divisor'
                   }`}
                 >
-                  <Radar className="w-4 h-4" />
-                  {state.radar.includes(selectedAsset.ticker) ? 'No Radar' : 'Por no Radar'}
+                  <Crosshair size={16} aria-hidden="true" />
+                  <span>
+                    {state.radar.includes(selectedAsset.ticker) ? 'No Radar' : 'Por no Radar'}
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onTogglePaused(selectedAsset.ticker)}
-                  className={`min-h-[48px] sm:min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                  className={`nilo-botao min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                     state.pausedTickers.includes(selectedAsset.ticker)
-                      ? 'bg-amber-400 text-[#023842]'
-                      : 'bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-[#043840] dark:text-[#E4F5F6] hover:bg-[#E5F3F4]'
+                      ? 'bg-dourado text-texto'
+                      : 'bg-superficie-suave text-texto hover:bg-divisor'
                   }`}
                 >
                   {state.pausedTickers.includes(selectedAsset.ticker) ? (
-                    <PlayCircle className="w-4 h-4" />
+                    <PlayCircle size={16} aria-hidden="true" />
                   ) : (
-                    <PauseCircle className="w-4 h-4" />
+                    <PauseCircle size={16} aria-hidden="true" />
                   )}
-                  {state.pausedTickers.includes(selectedAsset.ticker)
-                    ? 'Aportes pausados'
-                    : 'Pausar'}
+                  <span>
+                    {state.pausedTickers.includes(selectedAsset.ticker)
+                      ? 'Aportes pausados'
+                      : 'Pausar'}
+                  </span>
                 </button>
               </div>
             </div>
 
-            <div className="p-1 rounded-2xl bg-[#E5F3F4] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] grid grid-cols-4 items-center gap-1">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
               {(['resumo', 'fundamentos', 'valuation', 'editar'] as const).map((t) => (
                 <button
                   key={t}
@@ -868,10 +1102,10 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     }
                     setFichaTab(t);
                   }}
-                  className={`min-h-[48px] sm:min-h-[36px] px-1 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold capitalize whitespace-nowrap truncate transition-colors ${
+                  className={`nilo-botao min-h-[44px] h-11 px-4 rounded-xl text-xs font-bold capitalize whitespace-nowrap shrink-0 transition-colors ${
                     fichaTab === t
-                      ? 'bg-[#033D46] text-white dark:bg-[#00B8BD] dark:text-[#022A31] shadow-sm'
-                      : 'text-[#4E6F75] dark:text-[#9AC9CE] hover:bg-white/60 dark:hover:bg-[#052E36]'
+                      ? 'bg-petroleo text-white'
+                      : 'bg-superficie-suave text-texto hover:bg-divisor'
                   }`}
                 >
                   {t === 'editar' ? 'Atualizar' : t}
@@ -882,35 +1116,39 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
           {fichaTab === 'resumo' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-                <h3 className="font-display text-sm font-extrabold text-[#043840] dark:text-white">
+              <div className={`${cardSurface} space-y-4`}>
+                <h3 className="font-display text-sm font-bold text-texto">
                   Histórico de cotações de referência
                 </h3>
-                <TrendAreaChart points={selectedAsset.historyPoints} height={140} />
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#E2EFF0] dark:border-[#0E4A54] text-center tabular-nums">
-                  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] p-2.5">
-                    <p className="text-[10px] text-[#4E6F75] dark:text-[#9AC9CE]">DY (12M)</p>
-                    <p className="font-display text-sm font-extrabold text-[#043840] dark:text-white mt-0.5">
+                <TrendAreaChart
+                  points={selectedAsset.historyPoints}
+                  primaryLabel="Cotação de referência"
+                  height={140}
+                />
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-borda-sutil text-center nilo-numero">
+                  <div className="rounded-xl bg-superficie-suave p-2.5">
+                    <p className="text-[10px] text-texto-secundario font-semibold">DY (12M)</p>
+                    <p className="font-display text-sm font-bold text-texto mt-0.5">
                       {selectedAsset.dy12m ? `${formatNumber(selectedAsset.dy12m)}%` : '—'}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] p-2.5">
-                    <p className="text-[10px] text-[#4E6F75] dark:text-[#9AC9CE]">P/VP</p>
-                    <p className="font-display text-sm font-extrabold text-[#043840] dark:text-white mt-0.5">
+                  <div className="rounded-xl bg-superficie-suave p-2.5">
+                    <p className="text-[10px] text-texto-secundario font-semibold">P/VP</p>
+                    <p className="font-display text-sm font-bold text-texto mt-0.5">
                       {selectedAsset.pvp ? formatNumber(selectedAsset.pvp) : '—'}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] p-2.5">
-                    <p className="text-[10px] text-[#4E6F75] dark:text-[#9AC9CE]">ROE</p>
-                    <p className="font-display text-sm font-extrabold text-[#043840] dark:text-white mt-0.5">
+                  <div className="rounded-xl bg-superficie-suave p-2.5">
+                    <p className="text-[10px] text-texto-secundario font-semibold">ROE</p>
+                    <p className="font-display text-sm font-bold text-texto mt-0.5">
                       {selectedAsset.roe ? `${formatNumber(selectedAsset.roe)}%` : '—'}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] p-2.5">
-                    <p className="text-[10px] text-[#4E6F75] dark:text-[#9AC9CE]">
+                  <div className="rounded-xl bg-superficie-suave p-2.5">
+                    <p className="text-[10px] text-texto-secundario font-semibold">
                       {selectedAsset.isBankOrInsurer ? 'Basileia' : 'ROIC'}
                     </p>
-                    <p className="font-display text-sm font-extrabold text-[#043840] dark:text-white mt-0.5">
+                    <p className="font-display text-sm font-bold text-texto mt-0.5">
                       {selectedAsset.isBankOrInsurer
                         ? selectedAsset.basileiaIndex
                           ? `${formatNumber(selectedAsset.basileiaIndex)}%`
@@ -923,19 +1161,19 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-                <h3 className="font-display text-base font-extrabold text-[#043840] dark:text-white">
+              <div className={`${cardSurface} space-y-3`}>
+                <h3 className="font-display text-base font-bold text-texto">
                   Leitura setorial e riscos relevantes
                 </h3>
-                <p className="text-xs text-[#102F38] dark:text-[#E4F5F6] leading-relaxed">
+                <p className="text-xs text-texto leading-relaxed">
                   {selectedAsset.sectorNote}
                 </p>
-                <div className="space-y-1.5 pt-2">
-                  <p className="text-xs font-bold text-[#043840] dark:text-[#00D2D6]">
+                <div className="space-y-1.5 pt-2 border-t border-divider">
+                  <p className="text-xs font-bold text-petroleo">
                     Pontos de atenção e riscos:
                   </p>
                   {selectedAsset.risks.map((r, i) => (
-                    <p key={i} className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
+                    <p key={i} className="text-xs text-texto-secundario">
                       • {r}
                     </p>
                   ))}
@@ -945,57 +1183,182 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
           )}
 
           {fichaTab === 'fundamentos' && (
-            <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-              <h3 className="font-display text-base font-extrabold text-[#043840] dark:text-white">
+            <div className={`${cardSurface} space-y-4`}>
+              <h3 className="font-display text-base font-bold text-texto">
                 Indicadores adaptados à classe ({selectedAsset.assetClass})
               </h3>
               {selectedAsset.assetClass === 'Ações' && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <MiniStat label="Valor de mercado" value={selectedAsset.marketCapBi ? `R$ ${formatNumber(selectedAsset.marketCapBi, 1)} bi` : '—'} />
-                  <MiniStat label="P/L" value={selectedAsset.pl ? formatNumber(selectedAsset.pl) : '—'} />
-                  <MiniStat label="P/VP" value={selectedAsset.pvp ? formatNumber(selectedAsset.pvp) : '—'} />
-                  <MiniStat label="LPA / VPA" value={`${selectedAsset.lpa ? formatBRL(selectedAsset.lpa) : '—'} / ${selectedAsset.vpa ? formatBRL(selectedAsset.vpa) : '—'}`} />
-                  <MiniStat label="ROE" value={selectedAsset.roe ? `${formatNumber(selectedAsset.roe)}%` : '—'} />
+                  <MiniStat
+                    label="Valor de mercado"
+                    value={
+                      selectedAsset.marketCapBi
+                        ? `R$ ${formatNumber(selectedAsset.marketCapBi, 1)} bi`
+                        : '—'
+                    }
+                  />
+                  <MiniStat
+                    label="P/L"
+                    value={selectedAsset.pl ? formatNumber(selectedAsset.pl) : '—'}
+                  />
+                  <MiniStat
+                    label="P/VP"
+                    value={selectedAsset.pvp ? formatNumber(selectedAsset.pvp) : '—'}
+                  />
+                  <MiniStat
+                    label="LPA / VPA"
+                    value={`${selectedAsset.lpa ? formatBRL(selectedAsset.lpa) : '—'} / ${
+                      selectedAsset.vpa ? formatBRL(selectedAsset.vpa) : '—'
+                    }`}
+                  />
+                  <MiniStat
+                    label="ROE"
+                    value={selectedAsset.roe ? `${formatNumber(selectedAsset.roe)}%` : '—'}
+                  />
                   {!selectedAsset.isBankOrInsurer && (
                     <>
-                      <MiniStat label="ROIC / ROCE" value={`${selectedAsset.roic ?? '—'}% / ${selectedAsset.roce ?? '—'}%`} />
-                      <MiniStat label="Margem EBIT / Líq." value={`${selectedAsset.ebitMargin ?? '—'}% / ${selectedAsset.netMargin ?? '—'}%`} />
-                      <MiniStat label="Dív. Líq. / EBITDA" value={selectedAsset.netDebtToEbitda !== undefined ? `${formatNumber(selectedAsset.netDebtToEbitda)}x` : '—'} />
+                      <MiniStat
+                        label="ROIC / ROCE"
+                        value={`${selectedAsset.roic ?? '—'}% / ${selectedAsset.roce ?? '—'}%`}
+                      />
+                      <MiniStat
+                        label="Margem EBIT / Líq."
+                        value={`${selectedAsset.ebitMargin ?? '—'}% / ${
+                          selectedAsset.netMargin ?? '—'
+                        }%`}
+                      />
+                      <MiniStat
+                        label="Dív. Líq. / EBITDA"
+                        value={
+                          selectedAsset.netDebtToEbitda !== undefined
+                            ? `${formatNumber(selectedAsset.netDebtToEbitda)}x`
+                            : '—'
+                        }
+                      />
                     </>
                   )}
                   {selectedAsset.isBankOrInsurer && (
-                    <MiniStat label="Índice de Basileia" value={selectedAsset.basileiaIndex ? `${formatNumber(selectedAsset.basileiaIndex)}%` : '—'} />
+                    <MiniStat
+                      label="Índice de Basileia"
+                      value={
+                        selectedAsset.basileiaIndex
+                          ? `${formatNumber(selectedAsset.basileiaIndex)}%`
+                          : '—'
+                      }
+                    />
                   )}
-                  <MiniStat label="Cresc. Receita 5a" value={selectedAsset.revenueGrowth5y ? `${formatNumber(selectedAsset.revenueGrowth5y)}%` : '—'} />
-                  <MiniStat label="Cresc. Lucros 5a" value={selectedAsset.earningsGrowth5y ? `${formatNumber(selectedAsset.earningsGrowth5y)}%` : '—'} />
-                  <MiniStat label="Payout" value={selectedAsset.payout ? `${formatNumber(selectedAsset.payout)}%` : '—'} />
-                  <MiniStat label="Margem FCL" value={selectedAsset.freeCashFlowMargin ? `${formatNumber(selectedAsset.freeCashFlowMargin)}%` : '—'} />
+                  <MiniStat
+                    label="Cresc. Receita 5a"
+                    value={
+                      selectedAsset.revenueGrowth5y
+                        ? `${formatNumber(selectedAsset.revenueGrowth5y)}%`
+                        : '—'
+                    }
+                  />
+                  <MiniStat
+                    label="Cresc. Lucros 5a"
+                    value={
+                      selectedAsset.earningsGrowth5y
+                        ? `${formatNumber(selectedAsset.earningsGrowth5y)}%`
+                        : '—'
+                    }
+                  />
+                  <MiniStat
+                    label="Payout"
+                    value={selectedAsset.payout ? `${formatNumber(selectedAsset.payout)}%` : '—'}
+                  />
+                  <MiniStat
+                    label="Margem FCL"
+                    value={
+                      selectedAsset.freeCashFlowMargin
+                        ? `${formatNumber(selectedAsset.freeCashFlowMargin)}%`
+                        : '—'
+                    }
+                  />
                 </div>
               )}
 
               {selectedAsset.assetClass === 'FIIs' && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <MiniStat label="Tipo de fundo" value={selectedAsset.fiiSubtype ?? 'FII'} />
-                  <MiniStat label="Valor patrimonial/cota" value={selectedAsset.patrimonialValuePerShare ? formatBRL(selectedAsset.patrimonialValuePerShare) : '—'} />
-                  <MiniStat label="P/VP" value={selectedAsset.pvp ? formatNumber(selectedAsset.pvp) : '—'} />
-                  <MiniStat label="Rendimento mensal ref." value={selectedAsset.monthlyDividend ? formatBRL(selectedAsset.monthlyDividend) : '—'} />
-                  <MiniStat label="Patrimônio líquido" value={selectedAsset.netEquityMi ? `R$ ${formatNumber(selectedAsset.netEquityMi, 0)} mi` : '—'} />
-                  <MiniStat label="Liquidez diária" value={selectedAsset.dailyLiquidityMi ? `R$ ${formatNumber(selectedAsset.dailyLiquidityMi, 1)} mi` : '—'} />
-                  <MiniStat label="Taxa adm./gestão" value={selectedAsset.adminFeePct ? `${formatNumber(selectedAsset.adminFeePct)}% a.a.` : '—'} />
-                  <MiniStat label="Estados / Ativos" value={`${selectedAsset.statesCount ?? 0} estados · ${selectedAsset.propertiesCount ?? 0} imóveis`} />
+                  <MiniStat
+                    label="Valor patrimonial/cota"
+                    value={
+                      selectedAsset.patrimonialValuePerShare
+                        ? formatBRL(selectedAsset.patrimonialValuePerShare)
+                        : '—'
+                    }
+                  />
+                  <MiniStat
+                    label="P/VP"
+                    value={selectedAsset.pvp ? formatNumber(selectedAsset.pvp) : '—'}
+                  />
+                  <MiniStat
+                    label="Rendimento mensal ref."
+                    value={
+                      selectedAsset.monthlyDividend
+                        ? formatBRL(selectedAsset.monthlyDividend)
+                        : '—'
+                    }
+                  />
+                  <MiniStat
+                    label="Patrimônio líquido"
+                    value={
+                      selectedAsset.netEquityMi
+                        ? `R$ ${formatNumber(selectedAsset.netEquityMi, 0)} mi`
+                        : '—'
+                    }
+                  />
+                  <MiniStat
+                    label="Liquidez diária"
+                    value={
+                      selectedAsset.dailyLiquidityMi
+                        ? `R$ ${formatNumber(selectedAsset.dailyLiquidityMi, 1)} mi`
+                        : '—'
+                    }
+                  />
+                  <MiniStat
+                    label="Taxa adm./gestão"
+                    value={
+                      selectedAsset.adminFeePct
+                        ? `${formatNumber(selectedAsset.adminFeePct)}% a.a.`
+                        : '—'
+                    }
+                  />
+                  <MiniStat
+                    label="Estados / Ativos"
+                    value={`${selectedAsset.statesCount ?? 0} estados · ${
+                      selectedAsset.propertiesCount ?? 0
+                    } imóveis`}
+                  />
                   {selectedAsset.fiiSubtype === 'Tijolo' && (
                     <>
-                      <MiniStat label="Vacância física" value={`${formatNumber(selectedAsset.vacancyPhysicalPct ?? 0)}%`} />
-                      <MiniStat label="Vacância financeira" value={`${formatNumber(selectedAsset.vacancyFinancialPct ?? 0)}%`} />
+                      <MiniStat
+                        label="Vacância física"
+                        value={`${formatNumber(selectedAsset.vacancyPhysicalPct ?? 0)}%`}
+                      />
+                      <MiniStat
+                        label="Vacância financeira"
+                        value={`${formatNumber(selectedAsset.vacancyFinancialPct ?? 0)}%`}
+                      />
                     </>
                   )}
                   {selectedAsset.fiiSubtype === 'Papel' && (
                     <>
-                      <MiniStat label="Indexadores/Garantias" value={selectedAsset.creditIndexers ?? '—'} />
-                      <MiniStat label="Inadimplência" value={`${formatNumber(selectedAsset.defaultRatePct ?? 0)}%`} />
+                      <MiniStat
+                        label="Indexadores/Garantias"
+                        value={selectedAsset.creditIndexers ?? '—'}
+                      />
+                      <MiniStat
+                        label="Inadimplência"
+                        value={`${formatNumber(selectedAsset.defaultRatePct ?? 0)}%`}
+                      />
                     </>
                   )}
-                  <MiniStat label="Maior inquilino/devedor" value={`${selectedAsset.topTenantSharePct ?? 0}%`} />
+                  <MiniStat
+                    label="Maior inquilino/devedor"
+                    value={`${selectedAsset.topTenantSharePct ?? 0}%`}
+                  />
                 </div>
               )}
 
@@ -1003,22 +1366,41 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 selectedAsset.assetClass === 'ETFs' ||
                 selectedAsset.assetClass === 'Internacional') && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <MiniStat label="Indexador" value={selectedAsset.indexer ?? 'Índice de mercado'} />
-                  <MiniStat label="Taxa ref. / Adm." value={selectedAsset.annualRatePct ? `${formatNumber(selectedAsset.annualRatePct)}% a.a.` : `${formatNumber(selectedAsset.adminFeePct ?? 0)}% a.a.`} />
-                  <MiniStat label="Vencimento / Status" value={selectedAsset.maturityDate ?? (selectedAsset.isIntegrated ? 'Fundo aberto' : 'Integração futura')} />
+                  <MiniStat
+                    label="Indexador"
+                    value={selectedAsset.indexer ?? 'Índice de mercado'}
+                  />
+                  <MiniStat
+                    label="Taxa ref. / Adm."
+                    value={
+                      selectedAsset.annualRatePct
+                        ? `${formatNumber(selectedAsset.annualRatePct)}% a.a.`
+                        : `${formatNumber(selectedAsset.adminFeePct ?? 0)}% a.a.`
+                    }
+                  />
+                  <MiniStat
+                    label="Vencimento / Status"
+                    value={
+                      selectedAsset.maturityDate ??
+                      (selectedAsset.isIntegrated ? 'Fundo aberto' : 'Integração futura')
+                    }
+                  />
                 </div>
               )}
 
               {selectedAsset.dividendHistory.length > 0 && (
-                <div className="pt-3 border-t border-[#E2EFF0] dark:border-[#0E4A54]">
-                  <p className="text-xs font-bold text-[#043840] dark:text-[#00D2D6] mb-2">
+                <div className="pt-3 border-t border-borda-sutil">
+                  <p className="text-xs font-bold text-petroleo mb-2">
                     Histórico anual de proventos por ação/cota
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {selectedAsset.dividendHistory.map((d) => (
-                      <div key={d.year} className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] px-3 py-2 text-xs tabular-nums">
-                        <span className="text-[#4E6F75] dark:text-[#9AC9CE]">{d.year}: </span>
-                        <strong className="text-[#043840] dark:text-white">{formatBRL(d.amount)}</strong>
+                      <div
+                        key={d.year}
+                        className="rounded-xl bg-superficie-suave px-3 py-2 text-xs nilo-numero"
+                      >
+                        <span className="text-texto-secundario">{d.year}: </span>
+                        <strong className="text-texto">{formatBRL(d.amount)}</strong>
                       </div>
                     ))}
                   </div>
@@ -1029,9 +1411,12 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
           {fichaTab === 'valuation' && (
             <div className="space-y-4">
-              <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-                <label className="text-xs font-semibold space-y-1">
-                  <span>Retorno mínimo Bazin (% a.a.): {formatNumber(state.valuationSettings.bazinMinYieldPct, 1)}%</span>
+              <div className="rounded-[16px] bg-superficie border border-divisor p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <label className="text-xs font-semibold text-texto space-y-1">
+                  <span>
+                    Retorno mínimo Bazin (% a.a.):{' '}
+                    {formatNumber(state.valuationSettings.bazinMinYieldPct, 1)}%
+                  </span>
                   <input
                     type="range"
                     min={4}
@@ -1044,11 +1429,14 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                         bazinMinYieldPct: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-[#007E89]"
+                    className="w-full accent-acao"
                   />
                 </label>
-                <label className="text-xs font-semibold space-y-1">
-                  <span>Margem de segurança (%): {formatNumber(state.valuationSettings.safetyMarginPct, 0)}%</span>
+                <label className="text-xs font-semibold text-texto space-y-1">
+                  <span>
+                    Margem de segurança (%):{' '}
+                    {formatNumber(state.valuationSettings.safetyMarginPct, 0)}%
+                  </span>
                   <input
                     type="range"
                     min={0}
@@ -1061,11 +1449,14 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                         safetyMarginPct: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-[#007E89]"
+                    className="w-full accent-acao"
                   />
                 </label>
-                <label className="text-xs font-semibold space-y-1">
-                  <span>Taxa desconto FCD (%): {formatNumber(state.valuationSettings.dcfDiscountRatePct, 1)}%</span>
+                <label className="text-xs font-semibold text-texto space-y-1">
+                  <span>
+                    Taxa desconto FCD (%):{' '}
+                    {formatNumber(state.valuationSettings.dcfDiscountRatePct, 1)}%
+                  </span>
                   <input
                     type="range"
                     min={8}
@@ -1078,35 +1469,79 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                         dcfDiscountRatePct: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-[#007E89]"
+                    className="w-full accent-acao"
                   />
                 </label>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <MiniStat label="Preço atual" value={formatBRL(selectedAsset.price)} />
-                <MiniStat label="Preço justo estimado" value={selectedValuation.fairPrice ? formatBRL(selectedValuation.fairPrice) : '—'} />
-                <MiniStat label="Preço de oportunidade" value={selectedValuation.opportunityPrice ? formatBRL(selectedValuation.opportunityPrice) : '—'} />
-                <MiniStat label="Preço máximo aceitável" value={selectedValuation.maxAcceptablePrice ? formatBRL(selectedValuation.maxAcceptablePrice) : '—'} />
+                <MiniStat
+                  label="Preço justo estimado"
+                  value={
+                    selectedValuation.fairPrice ? formatBRL(selectedValuation.fairPrice) : '—'
+                  }
+                />
+                <MiniStat
+                  label="Preço de oportunidade"
+                  value={
+                    selectedValuation.opportunityPrice
+                      ? formatBRL(selectedValuation.opportunityPrice)
+                      : '—'
+                  }
+                />
+                <MiniStat
+                  label="Preço máximo aceitável"
+                  value={
+                    selectedValuation.maxAcceptablePrice
+                      ? formatBRL(selectedValuation.maxAcceptablePrice)
+                      : '—'
+                  }
+                />
                 <MiniStat
                   label="Classificação"
                   value={selectedValuation.verdict}
                   sub={
-                    selectedValuation.upsidePct !== null
-                      ? `Potencial: ${formatPercent(selectedValuation.upsidePct, true)}`
-                      : undefined
+                    selectedValuation.upsidePct !== null ? (
+                      <span className="inline-flex items-center gap-1">
+                        <span>Potencial:</span>
+                        <SignedPercentBadge
+                          value={selectedValuation.upsidePct}
+                          className="text-[11px] font-bold"
+                        />
+                      </span>
+                    ) : undefined
                   }
                 />
               </div>
 
-              <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3 text-xs shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-                <p><strong>Graham:</strong> {selectedValuation.grahamPrice ? formatBRL(selectedValuation.grahamPrice) : 'N/A'} — {selectedValuation.grahamNote}</p>
-                <p><strong>Bazin:</strong> {selectedValuation.bazinCeilingPrice ? formatBRL(selectedValuation.bazinCeilingPrice) : 'N/A'} — {selectedValuation.bazinNote}</p>
-                <p><strong>FCD Conservador:</strong> {selectedValuation.dcfPrice ? formatBRL(selectedValuation.dcfPrice) : 'N/A'} — {selectedValuation.dcfNote}</p>
+              <div className={`${cardSurface} space-y-3 text-xs text-texto`}>
+                <p>
+                  <strong>Graham:</strong>{' '}
+                  {selectedValuation.grahamPrice
+                    ? formatBRL(selectedValuation.grahamPrice)
+                    : 'N/A'}{' '}
+                  — {selectedValuation.grahamNote}
+                </p>
+                <p>
+                  <strong>Bazin:</strong>{' '}
+                  {selectedValuation.bazinCeilingPrice
+                    ? formatBRL(selectedValuation.bazinCeilingPrice)
+                    : 'N/A'}{' '}
+                  — {selectedValuation.bazinNote}
+                </p>
+                <p>
+                  <strong>FCD Conservador:</strong>{' '}
+                  {selectedValuation.dcfPrice ? formatBRL(selectedValuation.dcfPrice) : 'N/A'} —{' '}
+                  {selectedValuation.dcfNote}
+                </p>
                 {selectedValuation.fiiPatrimonialPrice && (
-                  <p><strong>Valor Patrimonial FII:</strong> {formatBRL(selectedValuation.fiiPatrimonialPrice)}</p>
+                  <p>
+                    <strong>Valor Patrimonial FII:</strong>{' '}
+                    {formatBRL(selectedValuation.fiiPatrimonialPrice)}
+                  </p>
                 )}
-                <div className="pt-2 border-t border-[#E2EFF0] dark:border-[#0E4A54] text-[#4E6F75] dark:text-[#9AC9CE] space-y-1">
+                <div className="pt-2 border-t border-divider text-texto-secundario space-y-1">
                   {selectedValuation.assumptions.map((a, idx) => (
                     <p key={idx}>• {a}</p>
                   ))}
@@ -1137,16 +1572,16 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 onUpdateAsset(updated);
                 setFichaTab('valuation');
               }}
-              className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]"
+              className={`${cardSurface} space-y-4`}
             >
               <div className="flex items-center gap-2">
-                <Edit3 className="w-4 h-4 text-[#007E89] dark:text-[#00D2D6]" />
-                <h3 className="font-display text-base font-extrabold text-[#043840] dark:text-white">
+                <Pencil size={18} className="text-acao" aria-hidden="true" />
+                <h3 className="font-display text-base font-bold text-texto">
                   Atualização manual de cotação e dados
                 </h3>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <label className="text-xs font-semibold space-y-1">
+                <label className="text-xs font-semibold text-texto space-y-1">
                   <span>Cotação atual (R$)</span>
                   <input
                     type="number"
@@ -1154,43 +1589,43 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     min="0.01"
                     value={editPrice}
                     onChange={(e) => setEditPrice(e.target.value)}
-                    className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] tabular-nums"
+                    className={`w-full nilo-numero ${inputSurface}`}
                   />
                 </label>
-                <label className="text-xs font-semibold space-y-1">
+                <label className="text-xs font-semibold text-texto space-y-1">
                   <span>LPA (R$)</span>
                   <input
                     type="number"
                     step="0.01"
                     value={editLpa}
                     onChange={(e) => setEditLpa(e.target.value)}
-                    className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] tabular-nums"
+                    className={`w-full nilo-numero ${inputSurface}`}
                   />
                 </label>
-                <label className="text-xs font-semibold space-y-1">
+                <label className="text-xs font-semibold text-texto space-y-1">
                   <span>VPA (R$)</span>
                   <input
                     type="number"
                     step="0.01"
                     value={editVpa}
                     onChange={(e) => setEditVpa(e.target.value)}
-                    className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] tabular-nums"
+                    className={`w-full nilo-numero ${inputSurface}`}
                   />
                 </label>
-                <label className="text-xs font-semibold space-y-1">
+                <label className="text-xs font-semibold text-texto space-y-1">
                   <span>Dividendo sustentável (R$/ano)</span>
                   <input
                     type="number"
                     step="0.01"
                     value={editSustDiv}
                     onChange={(e) => setEditSustDiv(e.target.value)}
-                    className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] tabular-nums"
+                    className={`w-full nilo-numero ${inputSurface}`}
                   />
                 </label>
               </div>
               <button
                 type="submit"
-                className="min-h-[48px] sm:min-h-[44px] px-5 py-2 rounded-xl bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] text-xs font-bold"
+                className="nilo-botao min-h-[44px] px-5 py-2 rounded-xl bg-petroleo text-white text-xs font-bold"
               >
                 Salvar atualização manual
               </button>
@@ -1201,17 +1636,17 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
       {subTab === 'motor' && (
         <div className="space-y-4">
-          <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+          <div className={`${cardSurface} space-y-4`}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-lg font-extrabold text-[#043840] dark:text-white">
+                <h2 className="font-display text-lg font-bold text-texto">
                   Motor Inteligente de Priorização de Aportes
                 </h2>
-                <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
+                <p className="text-xs text-texto-secundario">
                   Pontuação transparente normalizada por setor. Não executa ordens nem obriga compras mensais.
                 </p>
               </div>
-              <label className="text-xs font-semibold flex items-center gap-2">
+              <label className="text-xs font-semibold text-texto flex items-center gap-2">
                 <span>Disponível para aporte (R$):</span>
                 <input
                   type="number"
@@ -1219,25 +1654,25 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   step={50}
                   value={availableCash}
                   onChange={(e) => setAvailableCash(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-28 min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] tabular-nums font-bold"
+                  className={`w-28 nilo-numero font-bold ${inputSurface}`}
                 />
               </label>
             </div>
 
             {aporteResult.reserveAlert && (
-              <div className="rounded-2xl bg-amber-500/15 border border-amber-500/30 p-3.5 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="rounded-[16px] bg-superficie-suave border border-dourado p-3.5 flex items-start gap-2.5 text-xs text-texto">
+                <AlertCircle size={18} className="text-dourado-texto shrink-0 mt-0.5" aria-hidden="true" />
                 <div>
                   <p className="font-bold">Prioridade de Organização Financeira</p>
-                  <p className="mt-0.5">{aporteResult.reserveAlert}</p>
+                  <p className="mt-0.5 text-texto-secundario">{aporteResult.reserveAlert}</p>
                 </div>
               </div>
             )}
 
-            <div className="rounded-2xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] p-3.5 space-y-2">
-              <div className="flex items-center justify-between text-xs font-bold text-[#043840] dark:text-white">
+            <div className="rounded-[16px] bg-superficie-suave border border-borda-sutil p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-texto">
                 <span>Pesos configuráveis do algoritmo</span>
-                <span className="tabular-nums">Soma: {aporteResult.weightSum}%</span>
+                <span className="nilo-numero">Soma: {aporteResult.weightSum}%</span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {(
@@ -1249,7 +1684,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     ['risk', 'Risco'],
                   ] as [keyof PrioritizationWeights, string][]
                 ).map(([key, label]) => (
-                  <label key={key} className="text-[11px] font-semibold space-y-1">
+                  <label key={key} className="text-[11px] font-semibold text-texto space-y-1">
                     <span>
                       {label}: {state.prioritizationWeights[key]}%
                     </span>
@@ -1265,7 +1700,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                           [key]: Number(e.target.value),
                         })
                       }
-                      className="w-full accent-[#007E89]"
+                      className="w-full accent-acao"
                     />
                   </label>
                 ))}
@@ -1277,70 +1712,76 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
             {aporteResult.candidates.map((c, idx) => (
               <div
                 key={c.asset.ticker}
-                className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 space-y-2.5 shadow-[0_2px_10px_rgba(3,61,70,0.04)]"
+                className="rounded-[16px] bg-superficie border border-divisor p-4 space-y-2.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="w-9 h-9 rounded-xl bg-[#D2F5F7] dark:bg-[#084A56] text-[#043840] dark:text-[#00D2D6] font-display font-extrabold text-xs flex items-center justify-center tabular-nums">
+                    <span className="w-9 h-9 rounded-xl bg-superficie-suave text-petroleo font-display font-bold text-xs flex items-center justify-center nilo-numero">
                       #{idx + 1}
                     </span>
                     <div>
                       <button
                         type="button"
                         onClick={() => openAssetSheet(c.asset.ticker)}
-                        className="min-h-[48px] sm:min-h-[32px] text-left font-display text-base font-extrabold text-[#043840] dark:text-white hover:underline flex items-center"
+                        className="min-h-[44px] sm:min-h-[32px] text-left font-display text-base font-bold text-texto hover:underline flex items-center"
                       >
                         {c.asset.ticker} — {c.asset.name}
                       </button>
-                      <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
-                        {c.asset.sector} · {c.valuation.verdict} · Peso atual: {formatNumber(c.currentAllocationPct, 1)}%
+                      <p className="text-xs text-texto-secundario">
+                        {c.asset.sector} · {c.valuation.verdict} · Peso atual:{' '}
+                        {formatNumber(c.currentAllocationPct, 1)}%
                       </p>
                     </div>
                   </div>
 
-                  <div className="text-right tabular-nums">
-                    <p className="font-display text-xl font-extrabold text-[#007E89] dark:text-[#00D2D6]">
+                  <div className="text-right nilo-numero">
+                    <p className="font-display text-xl font-bold text-acao">
                       {c.totalScore} / 100
                     </p>
-                    <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
+                    <p className="text-xs text-texto-secundario">
                       Simulação: {c.suggestedShares} un. ({formatBRL(c.suggestedAmount, state.hideValues)})
                     </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 sm:gap-2 text-[11px] text-center tabular-nums">
-                  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] px-1.5 py-1.5 truncate">
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 sm:gap-2 text-[11px] text-center text-texto nilo-numero">
+                  <div className="rounded-xl bg-superficie-suave px-1.5 py-1.5 truncate">
                     Qualid. <strong>{c.breakdown.quality}</strong>
                   </div>
-                  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] px-1.5 py-1.5 truncate">
+                  <div className="rounded-xl bg-superficie-suave px-1.5 py-1.5 truncate">
                     Valuat. <strong>{c.breakdown.valuation}</strong>
                   </div>
-                  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] px-1.5 py-1.5 truncate">
+                  <div className="rounded-xl bg-superficie-suave px-1.5 py-1.5 truncate">
                     Carteira <strong>{c.breakdown.portfolioFit}</strong>
                   </div>
-                  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] px-1.5 py-1.5 truncate">
+                  <div className="rounded-xl bg-superficie-suave px-1.5 py-1.5 truncate">
                     Renda <strong>{c.breakdown.incomeGrowth}</strong>
                   </div>
-                  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] px-1.5 py-1.5 truncate col-span-2 sm:col-span-1">
+                  <div className="rounded-xl bg-superficie-suave px-1.5 py-1.5 truncate col-span-2 sm:col-span-1">
                     Risco <strong>{c.breakdown.risk}</strong>
                   </div>
                 </div>
 
-                <div className="text-xs text-[#102F38] dark:text-[#E4F5F6] space-y-1">
+                <div className="text-xs text-texto space-y-1">
                   {c.reasons.map((r, i) => (
                     <p key={i}>• {r}</p>
                   ))}
                   {c.warnings.map((w, i) => (
-                    <p key={i} className="text-amber-700 dark:text-amber-300 font-semibold">
-                      • Alerta: {w}
+                    <p
+                      key={i}
+                      className="text-negativo font-semibold inline-flex items-center gap-1"
+                    >
+                      <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+                      <span>Alerta: {w}</span>
                     </p>
                   ))}
                 </div>
               </div>
             ))}
 
-            <div className="rounded-[20px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 text-xs text-[#102F38] dark:text-[#E4F5F6] shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-              <strong>Alternativa estratégica de caixa:</strong> Caso nenhum ativo esteja abaixo do seu preço de oportunidade ou sua reserva ainda esteja em construção, manter {formatBRL(availableCash, state.hideValues)} em liquidez diária (Tesouro Selic / CDB 100% CDI) preserva poder de compra para momentos melhores.
+            <div className="rounded-[16px] bg-superficie border border-divisor p-4 text-xs text-texto">
+              <strong>Alternativa estratégica de caixa:</strong> Caso nenhum ativo esteja abaixo do seu preço de oportunidade ou sua reserva ainda esteja em construção, manter{' '}
+              {formatBRL(availableCash, state.hideValues)} em liquidez diária (Tesouro Selic / CDB 100% CDI) preserva poder de compra para momentos melhores.
             </div>
           </div>
         </div>
@@ -1348,94 +1789,112 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
       {subTab === 'carteira' && (
         <div className="space-y-4">
-          <div className="rounded-[24px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+          {/* Cartão de resumo da carteira em petróleo (#03454F) */}
+          <div className="rounded-[16px] bg-petroleo text-white p-5 space-y-3 border border-petroleo-medio">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-[#D2F5F7] dark:bg-[#084A56] text-[#007E89] dark:text-[#00D2D6] flex items-center justify-center shrink-0">
-                  <Briefcase className="w-6 h-6" />
+                <div className="w-12 h-12 rounded-2xl bg-white/15 text-dourado flex items-center justify-center shrink-0">
+                  <Briefcase size={24} strokeWidth={1.9} aria-hidden="true" />
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-[#4E6F75] dark:text-[#9AC9CE]">
+                  <p className="text-xs font-semibold text-white/80">
                     Patrimônio da carteira
                   </p>
-                  <p className="font-display text-2xl sm:text-3xl font-extrabold text-[#043840] dark:text-white tabular-nums mt-0.5">
+                  <p className="font-display text-2xl sm:text-3xl font-bold text-white nilo-numero mt-0.5">
                     {formatBRL(portfolio.totalMarketValue, state.hideValues)}
                   </p>
-                  <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE] mt-0.5 tabular-nums">
-                    Custo: {formatBRL(portfolio.totalInvested, state.hideValues)} ·{' '}
-                    <strong className={portfolio.totalProfitLoss >= 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}>
-                      {formatPercent(portfolio.totalReturnPct, true, state.hideValues)}
-                    </strong>
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-white/85 mt-1 nilo-numero">
+                    <span>Custo: {formatBRL(portfolio.totalInvested, state.hideValues)}</span>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 font-semibold text-white">
+                      {isProfitPositive ? (
+                        <ArrowUp size={12} aria-hidden="true" />
+                      ) : (
+                        <ArrowDown size={12} aria-hidden="true" />
+                      )}
+                      <span>
+                        {formatPercent(portfolio.totalReturnPct, true, state.hideValues).replace(
+                          /^-/,
+                          '−'
+                        )}
+                      </span>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
+          </div>
 
-            <div className="p-1 rounded-2xl bg-[#E5F3F4] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] flex items-center gap-1">
-              {(['resumo', 'ativos', 'proventos'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setCarteiraTab(t)}
-                  className={`min-h-[48px] sm:min-h-[36px] flex-1 px-3 py-1.5 rounded-xl text-xs font-bold capitalize transition-colors ${
-                    carteiraTab === t
-                      ? 'bg-[#033D46] text-white dark:bg-[#00B8BD] dark:text-[#022A31] shadow-sm'
-                      : 'text-[#4E6F75] dark:text-[#9AC9CE] hover:bg-white/60 dark:hover:bg-[#052E36]'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
+          {/* SegmentedTabs roláveis da Carteira */}
+          <div
+            role="tablist"
+            aria-label="Seções da Carteira"
+            className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5"
+          >
+            {(['resumo', 'ativos', 'proventos'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={carteiraTab === t}
+                onClick={() => setCarteiraTab(t)}
+                className={`nilo-botao min-h-[44px] h-11 px-4 rounded-xl text-xs font-bold capitalize whitespace-nowrap shrink-0 transition-colors ${
+                  carteiraTab === t
+                    ? 'bg-petroleo text-white'
+                    : 'bg-superficie-suave text-texto hover:bg-divisor'
+                }`}
+              >
+                {t}
+              </button>
+            ))}
           </div>
 
           {carteiraTab === 'resumo' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div className="space-y-3.5">
-                <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-                  <h3 className="font-display text-base font-extrabold text-[#043840] dark:text-white">
+                <div className={`${cardSurface} space-y-4`}>
+                  <h3 className="font-display text-base font-bold text-texto">
                     Composição por classe
                   </h3>
                   <AllocationDonut
                     items={portfolio.allocationByClass}
                     centerLabel="B3"
                     hideValues={state.hideValues}
+                    colors={NILO_CHART_COLORS}
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-[20px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-                    <p className="text-[11px] font-bold text-[#4E6F75] dark:text-[#9AC9CE]">
+                  <div className="rounded-[16px] bg-superficie border border-divisor p-4">
+                    <p className="text-[11px] font-bold text-texto-secundario">
                       Proventos (mês)
                     </p>
-                    <p className="font-display text-lg sm:text-xl font-extrabold text-[#043840] dark:text-white tabular-nums mt-1">
+                    <p className="font-display text-lg sm:text-xl font-bold text-texto nilo-numero mt-1">
                       {formatBRL(portfolio.dividendsCurrentMonth, state.hideValues)}
                     </p>
                   </div>
-                  <div className="rounded-[20px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-                    <p className="text-[11px] font-bold text-[#4E6F75] dark:text-[#9AC9CE]">
+                  <div className="rounded-[16px] bg-superficie border border-divisor p-4">
+                    <p className="text-[11px] font-bold text-texto-secundario">
                       Rentabilidade
                     </p>
-                    <p
-                      className={`font-display text-lg sm:text-xl font-extrabold tabular-nums mt-1 ${
-                        portfolio.totalReturnPct >= 0
-                          ? 'text-emerald-600 dark:text-emerald-300'
-                          : 'text-rose-600 dark:text-rose-300'
-                      }`}
-                    >
-                      {formatPercent(portfolio.totalReturnPct, true, state.hideValues)}
-                    </p>
+                    <div className="mt-1">
+                      <SignedPercentBadge
+                        value={portfolio.totalReturnPct}
+                        hideValues={state.hideValues}
+                        className="font-display text-lg sm:text-xl font-bold"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+              <div className={`${cardSurface} space-y-4`}>
                 <div>
-                  <h3 className="font-display text-base font-extrabold text-[#043840] dark:text-white">
+                  <h3 className="font-display text-base font-bold text-texto">
                     Patrimônio vs Aportes Acumulados
                   </h3>
-                  <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
-                    Linha sólida: valor de mercado · Tracejada: capital aportado
+                  <p className="text-xs text-texto-secundario">
+                    Comparação histórica entre valor de mercado e capital aportado.
                   </p>
                 </div>
                 <TrendAreaChart
@@ -1447,16 +1906,18 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     label: s.month,
                     value: s.invested,
                   }))}
+                  primaryLabel="Valor de mercado"
+                  secondaryLabel="Capital aportado"
                   height={130}
                   hideValues={state.hideValues}
                 />
-                <div className="flex items-center gap-2 pt-2 border-t border-[#E2EFF0] dark:border-[#0E4A54]">
+                <div className="flex items-center gap-2 pt-3 border-t border-divider">
                   <input
                     type="text"
                     value={snapMonth}
                     onChange={(e) => setSnapMonth(e.target.value)}
                     placeholder="Mês (ex: Nov)"
-                    className="w-28 min-h-[48px] sm:min-h-[38px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs"
+                    className={`w-28 ${inputSurface}`}
                   />
                   <button
                     type="button"
@@ -1468,7 +1929,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                         Math.round(portfolio.totalInvested * 100) / 100
                       );
                     }}
-                    className="min-h-[48px] sm:min-h-[38px] px-3.5 rounded-xl bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] text-xs font-bold"
+                    className="nilo-botao min-h-[44px] px-4 rounded-xl bg-petroleo text-white text-xs font-bold"
                   >
                     Registrar fechamento atual
                   </button>
@@ -1490,7 +1951,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   );
                   const costs = Math.max(0, Number(ptxForm.costs) || 0);
                   if (qty <= 0 || unitPrice <= 0) return;
-                  const saved = onAddPortfolioTx({
+                  onAddPortfolioTx({
                     ticker: ptxForm.ticker,
                     type: ptxForm.type,
                     quantity: qty,
@@ -1498,17 +1959,17 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     costs,
                     date: ptxForm.date,
                   });
-                  if(saved) setPtxForm({ ...ptxForm, quantity: '10', unitPrice: '' });
+                  setPtxForm({ ...ptxForm, quantity: '10', unitPrice: '' });
                 }}
-                className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3 h-fit shadow-[0_2px_10px_rgba(3,61,70,0.04)]"
+                className={`${cardSurface} space-y-3 h-fit`}
               >
-                <h3 className="font-display text-base font-extrabold text-[#043840] dark:text-white">
+                <h3 className="font-display text-base font-bold text-texto">
                   Registrar compra ou venda
                 </h3>
                 <select
                   value={ptxForm.ticker}
                   onChange={(e) => setPtxForm({ ...ptxForm, ticker: e.target.value })}
-                  className="w-full min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs font-semibold"
+                  className={`w-full font-semibold ${inputSurface}`}
                 >
                   {state.assets.map((a) => (
                     <option key={a.ticker} value={a.ticker}>
@@ -1522,7 +1983,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     onChange={(e) =>
                       setPtxForm({ ...ptxForm, type: e.target.value as 'compra' | 'venda' })
                     }
-                    className="min-h-[48px] sm:min-h-[40px] px-2.5 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs font-semibold"
+                    className={`font-semibold ${inputSurface}`}
                   >
                     <option value="compra">Compra</option>
                     <option value="venda">Venda</option>
@@ -1533,7 +1994,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     placeholder="Quantidade"
                     value={ptxForm.quantity}
                     onChange={(e) => setPtxForm({ ...ptxForm, quantity: e.target.value })}
-                    className="min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs tabular-nums"
+                    className={`${inputSurface} nilo-numero`}
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -1544,7 +2005,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     placeholder="Preço unit. (R$)"
                     value={ptxForm.unitPrice}
                     onChange={(e) => setPtxForm({ ...ptxForm, unitPrice: e.target.value })}
-                    className="min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs tabular-nums"
+                    className={`${inputSurface} nilo-numero`}
                   />
                   <input
                     type="number"
@@ -1553,63 +2014,78 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     placeholder="Custos/taxas"
                     value={ptxForm.costs}
                     onChange={(e) => setPtxForm({ ...ptxForm, costs: e.target.value })}
-                    className="min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs tabular-nums"
+                    className={`${inputSurface} nilo-numero`}
                   />
                 </div>
                 <input
                   type="date"
                   value={ptxForm.date}
                   onChange={(e) => setPtxForm({ ...ptxForm, date: e.target.value })}
-                  className="w-full min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs"
+                  className={`w-full ${inputSurface}`}
                 />
                 <button
                   type="submit"
-                  className="w-full min-h-[48px] sm:min-h-[44px] rounded-xl bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] text-xs font-bold"
+                  className="nilo-botao w-full min-h-[44px] rounded-xl bg-petroleo text-white text-xs font-bold"
                 >
                   Lançar operação
                 </button>
               </form>
 
-              <div className="lg:col-span-2 space-y-2.5">
-                {portfolio.positions.map((pos) => (
-                  <div
-                    key={pos.ticker}
-                    className="rounded-[20px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 flex flex-wrap items-center justify-between gap-3 shadow-[0_2px_10px_rgba(3,61,70,0.04)]"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="w-12 h-10 rounded-xl bg-[#D2F5F7] dark:bg-[#084A56] text-[#043840] dark:text-[#00D2D6] font-display text-[11px] font-extrabold flex items-center justify-center shrink-0">
-                        {pos.ticker}
-                      </span>
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => openAssetSheet(pos.ticker)}
-                          className="min-h-[48px] sm:min-h-[28px] flex items-center font-display text-sm font-extrabold text-[#043840] dark:text-white hover:underline"
-                        >
+              <div className="lg:col-span-2 rounded-[16px] bg-superficie border border-divisor divide-y divide-borda-sutil">
+                {portfolio.positions.map((pos) => {
+                  const isPosProfit = pos.profitLoss >= 0;
+                  return (
+                    <div
+                      key={pos.ticker}
+                      className="p-4 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="w-12 h-10 rounded-xl bg-superficie-suave text-petroleo font-display text-[11px] font-bold flex items-center justify-center shrink-0">
                           {pos.ticker}
-                        </button>
-                        <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE] tabular-nums">
-                          {pos.quantity} un. · PM {formatBRL(pos.avgPrice, state.hideValues)} · Peso {formatNumber(pos.allocationPct, 1)}%
-                          {state.pausedTickers.includes(pos.ticker) ? ' · Pausado' : ''}
+                        </span>
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => openAssetSheet(pos.ticker)}
+                            className="min-h-[44px] sm:min-h-[28px] flex items-center font-display text-sm font-bold text-texto hover:underline"
+                          >
+                            {pos.ticker}
+                          </button>
+                          <p className="text-xs text-texto-secundario nilo-numero">
+                            {pos.quantity} un. · PM {formatBRL(pos.avgPrice, state.hideValues)} · Peso{' '}
+                            {formatNumber(pos.allocationPct, 1)}%
+                            {state.pausedTickers.includes(pos.ticker) ? ' · Pausado' : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right nilo-numero">
+                        <p className="font-display text-base font-bold text-texto">
+                          {formatBRL(pos.currentValue, state.hideValues)}
+                        </p>
+                        <p
+                          className={`text-xs font-bold inline-flex items-center justify-end gap-1 ${
+                            isPosProfit ? 'text-positivo' : 'text-negativo'
+                          }`}
+                        >
+                          {isPosProfit ? (
+                            <ArrowUp size={12} aria-hidden="true" />
+                          ) : (
+                            <ArrowDown size={12} aria-hidden="true" />
+                          )}
+                          <span>
+                            {isPosProfit ? '+' : '−'}
+                            {formatBRL(Math.abs(pos.profitLoss), state.hideValues)} (
+                            {formatPercent(pos.profitLossPct, true, state.hideValues).replace(
+                              /^-/,
+                              '−'
+                            )}
+                            )
+                          </span>
                         </p>
                       </div>
                     </div>
-                    <div className="text-right tabular-nums">
-                      <p className="font-display text-base font-extrabold text-[#043840] dark:text-white">
-                        {formatBRL(pos.currentValue, state.hideValues)}
-                      </p>
-                      <p
-                        className={`text-xs font-bold ${
-                          pos.profitLoss >= 0
-                            ? 'text-emerald-600 dark:text-emerald-300'
-                            : 'text-rose-600 dark:text-rose-300'
-                        }`}
-                      >
-                        {formatBRL(pos.profitLoss, state.hideValues)} ({formatPercent(pos.profitLossPct, true, state.hideValues)})
-                      </p>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1629,15 +2105,15 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   });
                   setDivForm({ ...divForm, amount: '' });
                 }}
-                className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3 h-fit shadow-[0_2px_10px_rgba(3,61,70,0.04)]"
+                className={`${cardSurface} space-y-3 h-fit`}
               >
-                <h3 className="font-display text-base font-extrabold text-[#043840] dark:text-white">
+                <h3 className="font-display text-base font-bold text-texto">
                   Registrar dividendo / rendimento
                 </h3>
                 <select
                   value={divForm.ticker}
                   onChange={(e) => setDivForm({ ...divForm, ticker: e.target.value })}
-                  className="w-full min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs font-semibold"
+                  className={`w-full font-semibold ${inputSurface}`}
                 >
                   {state.assets.map((a) => (
                     <option key={a.ticker} value={a.ticker}>
@@ -1653,7 +2129,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   placeholder="Valor líquido recebido (R$)"
                   value={divForm.amount}
                   onChange={(e) => setDivForm({ ...divForm, amount: e.target.value })}
-                  className="w-full min-h-[48px] sm:min-h-[40px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs tabular-nums"
+                  className={`w-full nilo-numero ${inputSurface}`}
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <select
@@ -1661,7 +2137,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     onChange={(e) =>
                       setDivForm({ ...divForm, kind: e.target.value as DividendRecord['kind'] })
                     }
-                    className="min-h-[48px] sm:min-h-[40px] px-2.5 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs"
+                    className={inputSurface}
                   >
                     <option value="Dividendo">Dividendo</option>
                     <option value="JCP">JCP</option>
@@ -1671,34 +2147,38 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     type="date"
                     value={divForm.date}
                     onChange={(e) => setDivForm({ ...divForm, date: e.target.value })}
-                    className="min-h-[48px] sm:min-h-[40px] px-2.5 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs"
+                    className={inputSurface}
                   />
                 </div>
                 <button
                   type="submit"
-                  className="w-full min-h-[48px] sm:min-h-[44px] rounded-xl bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] text-xs font-bold"
+                  className="nilo-botao w-full min-h-[44px] rounded-xl bg-petroleo text-white text-xs font-bold"
                 >
                   Adicionar provento
                 </button>
               </form>
 
-              <div className="lg:col-span-2 rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-                <h3 className="font-display text-base font-extrabold text-[#043840] dark:text-white mb-3">
+              <div className={`lg:col-span-2 ${cardSurface}`}>
+                <h3 className="font-display text-base font-bold text-texto mb-3">
                   Proventos recebidos ({formatBRL(portfolio.totalDividends, state.hideValues)})
                 </h3>
-                <ul className="divide-y divide-[#E2EFF0] dark:divide-[#0E4A54]">
+                <ul className="divide-y divide-borda-sutil">
                   {[...state.dividends]
                     .sort((a, b) => b.date.localeCompare(a.date))
                     .map((d) => (
-                      <li key={d.id} className="py-2.5 flex items-center justify-between text-xs tabular-nums">
+                      <li
+                        key={d.id}
+                        className="py-3 flex items-center justify-between text-xs nilo-numero"
+                      >
                         <div>
-                          <strong className="text-sm text-[#043840] dark:text-white">{d.ticker}</strong>
-                          <span className="text-[#4E6F75] dark:text-[#9AC9CE] ml-2">
+                          <strong className="text-sm text-texto">{d.ticker}</strong>
+                          <span className="text-texto-secundario ml-2">
                             {d.kind} · {d.date}
                           </span>
                         </div>
-                        <span className="font-bold text-emerald-700 dark:text-emerald-300 text-sm">
-                          {formatBRL(d.amount, state.hideValues)}
+                        <span className="font-bold text-positivo text-sm inline-flex items-center gap-1">
+                          <ArrowUp size={13} aria-hidden="true" />
+                          <span>+{formatBRL(Math.abs(d.amount), state.hideValues)}</span>
                         </span>
                       </li>
                     ))}
@@ -1711,13 +2191,13 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
       {subTab === 'rankings' && (
         <div className="space-y-4">
-          <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 space-y-3 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+          <div className="rounded-[16px] bg-superficie border border-divisor p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-display text-lg font-extrabold text-[#043840] dark:text-white">
+                <h2 className="font-display text-lg font-bold text-texto">
                   Rankings e Preço-Teto
                 </h2>
-                <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE]">
+                <p className="text-[11px] text-texto-secundario">
                   Universo analisado: {state.assets.length} ativos cadastrados neste ambiente (não representa toda a B3).
                 </p>
               </div>
@@ -1725,7 +2205,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 <select
                   value={classFilter}
                   onChange={(e) => setClassFilter(e.target.value as AssetClass | 'Todos')}
-                  className="min-h-[48px] sm:min-h-[38px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs font-semibold"
+                  className={`font-semibold ${inputSurface}`}
                 >
                   <option value="Todos">Todas as classes</option>
                   <option value="Ações">Ações</option>
@@ -1736,7 +2216,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 <select
                   value={sectorFilter}
                   onChange={(e) => setSectorFilter(e.target.value)}
-                  className="min-h-[48px] sm:min-h-[38px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs font-semibold"
+                  className={`font-semibold ${inputSurface}`}
                 >
                   <option value="Todos">Todos os setores</option>
                   {sectorsList.map((s) => (
@@ -1748,7 +2228,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
               {(
                 [
                   ['oportunidade', 'Oportunidades de aporte'],
@@ -1765,10 +2245,10 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   key={id}
                   type="button"
                   onClick={() => setRankingMetric(id)}
-                  className={`min-h-[48px] sm:min-h-[36px] px-3 py-1 rounded-xl text-xs font-bold ${
+                  className={`nilo-botao min-h-[44px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                     rankingMetric === id
-                      ? 'bg-[#033D46] text-white dark:bg-[#00B8BD] dark:text-[#022A31]'
-                      : 'bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-[#4E6F75] dark:text-[#9AC9CE]'
+                      ? 'bg-petroleo text-white'
+                      : 'bg-superficie-suave text-texto hover:bg-divisor'
                   }`}
                 >
                   {label}
@@ -1783,41 +2263,43 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 key={asset.ticker}
                 type="button"
                 onClick={() => openAssetSheet(asset.ticker)}
-                className="w-full rounded-[20px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-3.5 text-left space-y-2 shadow-[0_2px_10px_rgba(3,61,70,0.04)] active:scale-[0.99] transition-transform"
+                className="nilo-cartao nilo-botao w-full p-3.5 text-left space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-display text-sm font-extrabold text-[#043840] dark:text-white truncate">
+                    <p className="font-display text-sm font-bold text-texto truncate">
                       {asset.ticker} · {asset.name}
                     </p>
-                    <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE] truncate">
+                    <p className="text-[11px] text-texto-secundario truncate">
                       {asset.sector}
                     </p>
                   </div>
-                  <span className="text-[11px] font-bold text-[#007E89] dark:text-[#00D2D6] shrink-0">
+                  <span className="text-[11px] font-bold text-acao shrink-0">
                     {val.verdict}
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-1.5 text-[11px] tabular-nums pt-1 border-t border-[#E2EFF0] dark:border-[#0E4A54]">
+                <div className="grid grid-cols-4 gap-1.5 text-[11px] nilo-numero pt-2 border-t border-divider">
                   <div>
-                    <span className="block text-[10px] text-[#4E6F75] dark:text-[#9AC9CE]">Cotação</span>
-                    <strong className="text-[#043840] dark:text-white">{formatBRL(asset.price)}</strong>
+                    <span className="block text-[10px] text-texto-secundario">Cotação</span>
+                    <strong className="text-texto">{formatBRL(asset.price)}</strong>
                   </div>
                   <div>
-                    <span className="block text-[10px] text-[#4E6F75] dark:text-[#9AC9CE]">Justo</span>
-                    <strong className="text-[#043840] dark:text-white">
+                    <span className="block text-[10px] text-texto-secundario">Justo</span>
+                    <strong className="text-texto">
                       {val.fairPrice ? formatBRL(val.fairPrice) : '—'}
                     </strong>
                   </div>
                   <div>
-                    <span className="block text-[10px] text-[#4E6F75] dark:text-[#9AC9CE]">Margem</span>
-                    <strong className="text-[#007E89] dark:text-[#00D2D6]">
-                      {val.upsidePct !== null ? formatPercent(val.upsidePct, true) : '—'}
-                    </strong>
+                    <span className="block text-[10px] text-texto-secundario">Margem</span>
+                    {val.upsidePct !== null ? (
+                      <SignedPercentBadge value={val.upsidePct} className="text-[11px] font-bold" />
+                    ) : (
+                      <strong className="text-texto-secundario">—</strong>
+                    )}
                   </div>
                   <div className="text-right">
-                    <span className="block text-[10px] text-[#4E6F75] dark:text-[#9AC9CE]">DY / ROE</span>
-                    <strong className="text-[#043840] dark:text-white">
+                    <span className="block text-[10px] text-texto-secundario">DY / ROE</span>
+                    <strong className="text-texto">
                       {asset.dy12m ? `${formatNumber(asset.dy12m, 1)}%` : '—'}
                     </strong>
                   </div>
@@ -1826,10 +2308,10 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
             ))}
           </div>
 
-          <div className="hidden md:block rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] overflow-x-auto shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+          <div className="hidden md:block rounded-[16px] bg-superficie border border-divisor overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-[#E2EFF0] dark:border-[#0E4A54] text-[#4E6F75] dark:text-[#9AC9CE]">
+                <tr className="border-b border-divider text-texto-secundario">
                   <th className="py-3 px-4">Ativo</th>
                   <th className="py-3 px-3 text-right">Cotação</th>
                   <th className="py-3 px-3 text-right">Preço Justo</th>
@@ -1840,28 +2322,42 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   <th className="py-3 px-4">Situação</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#E2EFF0] dark:divide-[#0E4A54] tabular-nums">
+              <tbody className="divide-y divide-divider nilo-numero">
                 {rankedAssets.map(({ asset, val }) => (
                   <tr
                     key={asset.ticker}
                     onClick={() => openAssetSheet(asset.ticker)}
-                    className="hover:bg-[#EEF6F7] dark:hover:bg-[#074752] cursor-pointer"
+                    className="hover:bg-fundo cursor-pointer"
                   >
                     <td className="py-3 px-4">
-                      <strong className="text-[#043840] dark:text-white">{asset.ticker}</strong>
-                      <span className="block text-[11px] text-[#4E6F75] dark:text-[#9AC9CE]">
+                      <strong className="text-texto">{asset.ticker}</strong>
+                      <span className="block text-[11px] text-texto-secundario">
                         {asset.sector}
                       </span>
                     </td>
-                    <td className="py-3 px-3 text-right font-semibold">{formatBRL(asset.price)}</td>
-                    <td className="py-3 px-3 text-right">{val.fairPrice ? formatBRL(val.fairPrice) : '—'}</td>
-                    <td className="py-3 px-3 text-right font-semibold">
-                      {val.upsidePct !== null ? formatPercent(val.upsidePct, true) : '—'}
+                    <td className="py-3 px-3 text-right font-semibold text-texto">
+                      {formatBRL(asset.price)}
                     </td>
-                    <td className="py-3 px-3 text-right">{asset.dy12m ? `${formatNumber(asset.dy12m)}%` : '—'}</td>
-                    <td className="py-3 px-3 text-right">{asset.pvp ? formatNumber(asset.pvp) : '—'}</td>
-                    <td className="py-3 px-3 text-right">{asset.roe ? `${formatNumber(asset.roe)}%` : '—'}</td>
-                    <td className="py-3 px-4 font-bold text-[#007E89] dark:text-[#00D2D6]">
+                    <td className="py-3 px-3 text-right text-texto">
+                      {val.fairPrice ? formatBRL(val.fairPrice) : '—'}
+                    </td>
+                    <td className="py-3 px-3 text-right font-semibold">
+                      {val.upsidePct !== null ? (
+                        <SignedPercentBadge value={val.upsidePct} className="text-xs font-semibold" />
+                      ) : (
+                        <span className="text-texto-secundario">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-right text-texto">
+                      {asset.dy12m ? `${formatNumber(asset.dy12m)}%` : '—'}
+                    </td>
+                    <td className="py-3 px-3 text-right text-texto">
+                      {asset.pvp ? formatNumber(asset.pvp) : '—'}
+                    </td>
+                    <td className="py-3 px-3 text-right text-texto">
+                      {asset.roe ? `${formatNumber(asset.roe)}%` : '—'}
+                    </td>
+                    <td className="py-3 px-4 font-bold text-acao">
                       {val.verdict}
                     </td>
                   </tr>
@@ -1885,22 +2381,31 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
       {subTab === 'calculadoras' && (
         <CalculatorsPanel initialCalc={calcTarget} hideValues={state.hideValues} />
       )}
+
+      {subTab === 'renda_variavel' && (
+        <RendaVariavelView
+          state={state}
+          onSelectTicker={openAssetSheet}
+          isPremium={isPremium}
+          onTogglePremium={() => setIsPremium(!isPremium)}
+        />
+      )}
     </div>
   );
 };
 
-const MiniStat: React.FC<{ label: string; value: string; sub?: string }> = ({
+const MiniStat: React.FC<{ label: string; value: string; sub?: React.ReactNode }> = ({
   label,
   value,
   sub,
 }) => (
-  <div className="rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] p-3">
-    <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE] truncate">{label}</p>
-    <p className="font-display text-sm font-extrabold text-[#043840] dark:text-white mt-0.5 tabular-nums truncate">
+  <div className="rounded-xl bg-superficie-suave border border-borda-sutil p-3">
+    <p className="text-[11px] text-texto-secundario truncate">{label}</p>
+    <p className="font-display text-sm font-bold text-texto mt-0.5 nilo-numero truncate">
       {value}
     </p>
     {sub && (
-      <p className="text-[11px] text-[#007E89] dark:text-[#00D2D6] mt-0.5 tabular-nums">{sub}</p>
+      <div className="text-[11px] text-acao mt-0.5 nilo-numero">{sub}</div>
     )}
   </div>
 );

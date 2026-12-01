@@ -1,12 +1,12 @@
 import React from 'react';
 import { formatBRL, formatNumber } from '../utils/finance';
 
-const TURQUOISE_SLICE_COLORS = [
-  '#00B8BD',
-  '#007E89',
-  '#03454F',
-  '#38D2D6',
-  '#7EDBE0',
+export const NILO_CHART_COLORS = [
+  '#03454F', // petróleo
+  '#007E89', // ação
+  '#00B8BD', // turquesa
+  '#C9A24A', // dourado
+  '#5E7F82', // secundário
 ];
 
 export const AllocationDonut: React.FC<{
@@ -19,7 +19,7 @@ export const AllocationDonut: React.FC<{
   items,
   centerLabel = 'B3',
   hideValues = false,
-  colors = TURQUOISE_SLICE_COLORS,
+  colors = NILO_CHART_COLORS,
   stacked = false,
 }) => {
   const size = 148;
@@ -29,7 +29,7 @@ export const AllocationDonut: React.FC<{
 
   if (!items.length || items.every((i) => i.value <= 0)) {
     return (
-      <div className="flex items-center justify-center py-6 text-sm text-[#47636B] dark:text-[#9AC9CE]">
+      <div className="flex items-center justify-center py-6 text-sm text-texto-secundario">
         Cadastre registros para visualizar a distribuição.
       </div>
     );
@@ -38,16 +38,28 @@ export const AllocationDonut: React.FC<{
   let cumulative = 0;
 
   return (
-    <div className={`flex flex-col ${stacked ? 'items-center' : 'sm:flex-row items-center'} gap-5`}>
+    <div
+      className={`flex flex-col ${
+        stacked ? 'items-center w-full' : 'sm:flex-row items-center'
+      } gap-5`}
+    >
       <div className="relative w-[148px] h-[148px] shrink-0">
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="-rotate-90"
+          role="img"
+          aria-label={`Gráfico de composição: ${items
+            .map((i) => `${i.label} ${formatNumber(i.pct, 0)}%`)
+            .join(', ')}`}
+        >
           <circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="currentColor"
-            className="text-[#EEF6F7] dark:text-[#073B44]"
+            stroke="#DCE5E7"
             strokeWidth={strokeWidth}
           />
           {items.map((item, idx) => {
@@ -72,38 +84,56 @@ export const AllocationDonut: React.FC<{
           })}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-          <span className="font-display text-lg font-bold text-[#03454F] dark:text-[#E4F5F6]">
+          <span className="font-display text-lg font-bold text-petroleo">
             {centerLabel}
           </span>
         </div>
       </div>
 
-      {!stacked && (
-        <div className="flex-1 w-full space-y-2">
+      {stacked ? (
+        <ul
+          aria-label="Legenda de composição"
+          className="w-full flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs"
+        >
           {items.map((item, idx) => (
-            <div key={item.label} className="flex items-center justify-between gap-3 text-sm">
+            <li key={item.label} className="inline-flex items-center gap-1.5 nilo-numero">
+              <span
+                aria-hidden="true"
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: colors[idx % colors.length] }}
+              />
+              <span className="font-semibold text-texto">{item.label}</span>
+              <span className="text-texto-secundario font-semibold">
+                ({formatNumber(item.pct, 0)}%)
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul aria-label="Legenda de composição" className="flex-1 w-full space-y-2">
+          {items.map((item, idx) => (
+            <li key={item.label} className="flex items-center justify-between gap-3 text-sm">
               <div className="flex items-center gap-2 min-w-0">
                 <span
+                  aria-hidden="true"
                   className="w-2.5 h-2.5 rounded-full shrink-0"
                   style={{
                     backgroundColor: colors[idx % colors.length],
                   }}
                 />
-                <span className="truncate text-[#102F38] dark:text-[#E4F5F6] font-medium">
-                  {item.label}
-                </span>
+                <span className="truncate text-texto font-medium">{item.label}</span>
               </div>
-              <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                <span className="text-xs text-[#47636B] dark:text-[#9AC9CE]">
+              <div className="flex items-center gap-3 shrink-0 nilo-numero">
+                <span className="text-xs text-texto-secundario">
                   {formatBRL(item.value, hideValues)}
                 </span>
-                <span className="font-semibold text-[#03454F] dark:text-[#B9E5E8] w-12 text-right">
+                <span className="font-semibold text-petroleo w-12 text-right">
                   {formatNumber(item.pct, 0)}%
                 </span>
               </div>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
     </div>
   );
@@ -112,19 +142,23 @@ export const AllocationDonut: React.FC<{
 export const TrendAreaChart: React.FC<{
   points: { label: string; value: number }[];
   secondaryPoints?: { label: string; value: number }[];
+  primaryLabel?: string;
+  secondaryLabel?: string;
   height?: number;
   hideValues?: boolean;
   emptyMessage?: string;
 }> = ({
   points,
   secondaryPoints,
+  primaryLabel = 'Valor principal',
+  secondaryLabel = 'Referência',
   height = 140,
   hideValues = false,
   emptyMessage = 'Histórico insuficiente registrado para exibir gráfico de evolução.',
 }) => {
   if (!points || points.length < 2) {
     return (
-      <div className="rounded-2xl border border-dashed border-[#DCEEEF] dark:border-[#0E4A54] bg-[#F4FAFA] dark:bg-[#032930] px-4 py-8 text-center text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
+      <div className="rounded-[16px] border border-dashed border-divisor bg-fundo px-4 py-8 text-center text-xs text-texto-secundario">
         {emptyMessage}
       </div>
     );
@@ -143,10 +177,8 @@ export const TrendAreaChart: React.FC<{
 
   const toCoords = (arr: { label: string; value: number }[]) =>
     arr.map((p, idx) => {
-      const x =
-        padX + (idx / Math.max(1, arr.length - 1)) * (width - padX * 2);
-      const y =
-        height - padY - ((p.value - minVal) / span) * (height - padY * 2);
+      const x = padX + (idx / Math.max(1, arr.length - 1)) * (width - padX * 2);
+      const y = height - padY - ((p.value - minVal) / span) * (height - padY * 2);
       return { x, y, ...p };
     });
 
@@ -166,16 +198,34 @@ export const TrendAreaChart: React.FC<{
     : null;
 
   return (
-    <div className="w-full">
+    <div className="w-full space-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-medium text-texto-secundario">
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true" className="w-4 h-0.5 rounded-full bg-acao" />
+          <span>Linha contínua: {primaryLabel}</span>
+        </span>
+        {secPath && (
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              className="w-4 h-0 border-t-2 border-dashed border-dourado"
+            />
+            <span>Linha tracejada: {secondaryLabel}</span>
+          </span>
+        )}
+      </div>
+
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-auto overflow-visible"
         role="img"
-        aria-label="Gráfico de evolução"
+        aria-label={`Gráfico de evolução: ${primaryLabel}${
+          secPath ? ` comparado a ${secondaryLabel}` : ''
+        }`}
       >
         <defs>
           <linearGradient id="niloAreaFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#00B8BD" stopOpacity="0.35" />
+            <stop offset="0%" stopColor="#00B8BD" stopOpacity="0.28" />
             <stop offset="100%" stopColor="#00B8BD" stopOpacity="0.02" />
           </linearGradient>
         </defs>
@@ -184,16 +234,15 @@ export const TrendAreaChart: React.FC<{
           <path
             d={secPath}
             fill="none"
-            stroke="#47636B"
-            strokeWidth="2"
+            stroke="#C9A24A"
+            strokeWidth="2.2"
             strokeDasharray="5 4"
-            opacity="0.7"
           />
         )}
         <path
           d={linePath}
           fill="none"
-          stroke="#00B8BD"
+          stroke="#007E89"
           strokeWidth="2.8"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -210,17 +259,19 @@ export const TrendAreaChart: React.FC<{
           />
         ))}
       </svg>
-      <div className="flex items-center justify-between text-[11px] text-[#47636B] dark:text-[#9AC9CE] mt-1 px-1 tabular-nums">
+
+      <div className="flex items-center justify-between text-[11px] text-texto-secundario px-1 nilo-numero">
         {points.map((p) => (
           <span key={p.label} className="truncate">
             {p.label}
           </span>
         ))}
       </div>
+
       {!hideValues && (
-        <div className="flex items-center justify-between text-[11px] text-[#47636B] dark:text-[#9AC9CE] mt-1 px-1 tabular-nums">
-          <span>Mín: {formatBRL(minVal)}</span>
-          <span>Máx: {formatBRL(maxVal)}</span>
+        <div className="flex items-center justify-between text-[11px] font-medium text-texto-secundario px-1 nilo-numero">
+          <span>Mínimo: {formatBRL(minVal)}</span>
+          <span>Máximo: {formatBRL(maxVal)}</span>
         </div>
       )}
     </div>

@@ -226,7 +226,7 @@ export const ACADEMY_MODULES: AcademyModule[] = [
   {
     id: 'mod_organizacao',
     title: '01. Organização Financeira e Orçamento',
-    track: 'Fundamentos do Bolso',
+    track: 'Fundamentos de Finanças',
     level: 'Iniciante',
     description: 'Domine fluxo de caixa, orçamento por categorias e comprometimento salarial.',
     lessons: [
@@ -415,7 +415,7 @@ export const EDUCATIONAL_CHALLENGES: ChallengeItem[] = [
   {
     id: 'chal_holerite',
     title: 'Raio-X do Holerite',
-    description: 'Revise seu salário líquido e confira seu comprometimento mensal na aba Bolso.',
+    description: 'Revise seu salário líquido e confira seu comprometimento mensal na aba Finanças.',
     category: 'Orçamento',
     xpReward: 100,
     coinReward: 60,
@@ -1366,7 +1366,7 @@ export const INITIAL_STATE: NiloAppState = {
       title: 'Conta próxima do vencimento',
       message: 'Plano de Saúde / Farmácia (R$ 240,00) está marcado como pendente no mês atual.',
       timestamp: `Hoje · ${TODAY}`,
-      sourceNote: 'Lançamentos do Bolso',
+      sourceNote: 'Lançamentos de Finanças',
       read: false,
     },
     {

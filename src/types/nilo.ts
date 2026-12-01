@@ -1,4 +1,4 @@
-export type MainTab = 'inicio' | 'bolso' | 'investir' | 'conecta' | 'menu';
+export type MainTab = 'inicio' | 'financas' | 'investir' | 'academia' | 'menu';
 
 export type ThemeMode = 'light' | 'dark';
 

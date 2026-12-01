@@ -1,16 +1,31 @@
 import { Pool } from 'pg';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from './schema.ts';
 
-export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  port: process.env.SQL_PORT ? Number(process.env.SQL_PORT) : undefined,
-  host: process.env.SQL_HOST,
-  user: process.env.SQL_USER,
-  password: process.env.SQL_PASSWORD,
-  database: process.env.SQL_DB_NAME,
-  max: 10,
-  connectionTimeoutMillis: 15000,
-});
+const sqlHost = process.env.SQL_HOST?.trim() || '';
+export const isSqlConfigured = sqlHost.length > 0;
 
-export const db = drizzle(pool, { schema });
+const useSsl = process.env.SQL_SSL === 'true';
+
+export const pool: Pool | null = isSqlConfigured
+  ? new Pool({
+      host: sqlHost,
+      port: process.env.SQL_PORT ? Number(process.env.SQL_PORT) : 5432,
+      user: process.env.SQL_USER,
+      password: process.env.SQL_PASSWORD,
+      database: process.env.SQL_DB_NAME,
+      ssl: useSsl ? { rejectUnauthorized: false } : false,
+      max: 10,
+      connectionTimeoutMillis: 15000,
+    })
+  : null;
+
+if (pool) {
+  pool.on('error', (err) => {
+    console.warn('[Nilo DB] Erro inesperado no pool PostgreSQL:', err.message);
+  });
+}
+
+export const db: NodePgDatabase<typeof schema> | null = pool
+  ? drizzle(pool, { schema })
+  : null;

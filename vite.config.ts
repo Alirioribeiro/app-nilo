@@ -6,94 +6,73 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const isCapacitorBuild = process.env.VITE_CAPACITOR === 'true';
+
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
-        manifest: false,
-        includeAssets: [
-          'manifest.json',
-          'icons/apple-touch-icon.png',
-          'icons/pwa-192x192.png',
-          'icons/pwa-512x512.png',
-          'icons/maskable-icon-512x512.png',
-        ],
-        workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,json}'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//],
-          cleanupOutdatedCaches: true,
-          clientsClaim: true,
-          skipWaiting: true,
-          runtimeCaching: [
+      ...(isCapacitorBuild
+        ? [
             {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
+              name: 'capacitor-pwa-noop',
+              resolveId(id: string) {
+                if (id === 'virtual:pwa-register') return '\0virtual:pwa-register';
+                return null;
+              },
+              load(id: string) {
+                if (id === '\0virtual:pwa-register') {
+                  return 'export function registerSW() { return async () => {}; }';
+                }
+                return null;
               },
             },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
+          ]
+        : [
+            VitePWA({
+              registerType: 'autoUpdate',
+              manifest: false,
+              includeAssets: [
+                'manifest.json',
+                'icons/apple-touch-icon.png',
+                'icons/pwa-192x192.png',
+                'icons/pwa-512x512.png',
+                'icons/maskable-icon-512x512.png',
+              ],
+              workbox: {
+                globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff,woff2,json}'],
+                maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+                navigateFallback: '/index.html',
+                navigateFallbackDenylist: [/^\/api\//],
+                cleanupOutdatedCaches: true,
+                clientsClaim: true,
+                skipWaiting: true,
+                runtimeCaching: [
+                  {
+                    urlPattern: /\/api\/.*/i,
+                    handler: 'NetworkOnly',
+                  },
+                  {
+                    urlPattern: /\/assets\/.*/i,
+                    handler: 'CacheFirst',
+                    options: {
+                      cacheName: 'nilo-media-assets',
+                      expiration: {
+                        maxEntries: 60,
+                        maxAgeSeconds: 60 * 60 * 24 * 30,
+                      },
+                      cacheableResponse: {
+                        statuses: [0, 200],
+                      },
+                    },
+                  },
+                ],
               },
-            },
-            {
-              urlPattern: /\/api\/market\/.*/i,
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'nilo-market-quotes',
-                networkTimeoutSeconds: 4,
-                expiration: {
-                  maxEntries: 30,
-                  maxAgeSeconds: 60 * 60 * 24,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
+              devOptions: {
+                enabled: false,
               },
-            },
-            {
-              urlPattern: /\/assets\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'nilo-media-assets',
-                expiration: {
-                  maxEntries: 60,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
-        },
-        devOptions: {
-          enabled: true,
-          type: 'module',
-          navigateFallback: '/',
-        },
-      }),
+            }),
+          ]),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

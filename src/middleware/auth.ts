@@ -16,6 +16,11 @@ export async function requireAuth(
   res: Response,
   next: NextFunction
 ): Promise<void> {
+  if (!adminAuth) {
+    res.status(503).json({ error: 'Nuvem indisponível' });
+    return;
+  }
+
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Token de autenticação ausente.' });
@@ -39,4 +44,33 @@ export async function requireAuth(
   } catch {
     res.status(401).json({ error: 'Sessão expirada ou token inválido.' });
   }
+}
+
+export async function optionalAuth(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction
+): Promise<void> {
+  if (!adminAuth) {
+    next();
+    return;
+  }
+
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) {
+    const idToken = header.slice('Bearer '.length).trim();
+    if (idToken) {
+      try {
+        const decoded = await adminAuth.verifyIdToken(idToken);
+        req.user = {
+          uid: decoded.uid,
+          email: typeof decoded.email === 'string' ? decoded.email : '',
+          name: typeof decoded.name === 'string' ? decoded.name : 'Investidor Nilo',
+        };
+      } catch {
+        // Ignore invalid optional token for public read routes
+      }
+    }
+  }
+  next();
 }

@@ -1,13 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { signInWithPopup, signOut } from 'firebase/auth';
-import { DEFAULT_WIDGETS, INITIAL_STATE } from './data/initialState';
-import { auth, googleAuthProvider } from './lib/firebase';
+import { ChevronLeft } from 'lucide-react';
+import { FEATURES } from './config/features';
+import { INITIAL_STATE } from './data/initialState';
 import {
   AcademyLesson,
   Asset,
   BudgetConfig,
-  CommunityPost,
-  DashboardWidgetConfig,
   DividendRecord,
   EquippedAvatar,
   FinancialGoal,
@@ -21,56 +19,126 @@ import {
   Transaction,
   ValuationSettings,
 } from './types/nilo';
-import { computePortfolioSummary, getLevelInfo, validatePortfolioTransactions } from './utils/finance';
-import { BolsoSubTab, BolsoView } from './components/BolsoView';
-import { ConectaSubTab, ConectaView } from './components/ConectaView';
+import { computePortfolioSummary, getLevelInfo } from './utils/finance';
+import {
+  AuthSession,
+  CachedQuoteEntry,
+  GUEST_UID,
+  clearAuthSession,
+  clearUserState,
+  hydrateNiloState,
+  loadAuthSession,
+  loadQuotesCache,
+  loadUserState,
+  saveUserState,
+  startLocalProfileSession,
+} from './services/storage';
+import {
+  CLOUD_ENABLED,
+  deleteCloudState,
+  fetchCloudState,
+  fetchQuotesWithCache,
+  fetchSingleQuoteWithCache,
+  publishCommunityPost,
+  syncCloudState,
+  toggleCommunityLike,
+} from './services/cloud';
+import { FinancasSubTab, FinancasView } from './components/FinancasView';
+import { AcademiaSubTab, AcademiaView } from './components/AcademiaView';
 import { BottomTabBar, DesktopTickerTape, TopHeader } from './components/HeaderAndNav';
 import { HomeDashboard } from './components/HomeDashboard';
 import { InvestirSubTab, InvestirView } from './components/InvestirView';
 import { MenuSubView, MenuView } from './components/MenuView';
-import { AssistantModal, NotificationsDrawer } from './components/NotificationsAndAssistant';
+import { NotificationsDrawer } from './components/NotificationsAndAssistant';
 import { AuthScreen } from './components/AuthScreen';
-import { useAccountState } from './services/accountState';
-import { validateState, freshAccount } from './utils/stateValidation';
 import { OfflineBanner } from './components/PWAInstallButton';
+import { PublicPages } from './components/PublicPages';
+import { initGlobalErrorLogging } from './services/logger';
 
-type Quote = Pick<Asset,'price'|'dayChangePct'|'source'|'updatedAt'> & {historyPoints?: Asset['historyPoints']};
-const QUOTE_KEY='nilo_market_quotes_v2';
-function loadQuotes(): Record<string,Quote> { try { return JSON.parse(localStorage.getItem(QUOTE_KEY)??'{}') || {}; } catch { return {}; } }
+function applyQuotesMapToState(
+  base: NiloAppState,
+  quotesMap: Record<string, CachedQuoteEntry>
+): NiloAppState {
+  if (!quotesMap || Object.keys(quotesMap).length === 0) return base;
+  return {
+    ...base,
+    assets: base.assets.map((asset) => {
+      const live = quotesMap[asset.ticker];
+      if (!live) return asset;
+      return {
+        ...asset,
+        price: live.price,
+        dayChangePct: live.dayChangePct,
+        updatedAt: live.updatedAt,
+        source: live.source,
+        isIntegrated: true,
+        historyPoints:
+          Array.isArray(live.historyPoints) && live.historyPoints.length >= 2
+            ? live.historyPoints
+            : asset.historyPoints,
+      };
+    }),
+  };
+}
 
 export default function App() {
-  const {state: accountState,setState,user:firebaseUser,status:syncStatus,conflict,restore,deleteData,deleting,authLoading,accountRef}=useAccountState();
-  const [quoteCache,setQuoteCache]=useState(loadQuotes);
-  const [feed,setFeed]=useState<{owner:string;posts:CommunityPost[]}>({owner:"",posts:[]});
-  const owner=firebaseUser?.uid??"guest";
-  const remotePosts=feed.owner===owner?feed.posts:[];
-  const setRemotePosts=(action:CommunityPost[]|((p:CommunityPost[])=>CommunityPost[]))=>setFeed(prev=>({owner,posts:typeof action==='function'?action(prev.owner===owner?prev.posts:[]):action}));
-  const [likesBusy,setLikesBusy]=useState<string[]>([]);
-  const state = {...accountState,assets:accountState.assets.map(a=>{const q=quoteCache[a.ticker];return q&&a.assetClass!=='Renda Fixa'?{...a,price:q.price,dayChangePct:q.dayChangePct,source:q.source,updatedAt:q.updatedAt,historyPoints:q.historyPoints?.length?q.historyPoints:a.historyPoints,isIntegrated:true}:a;}),posts:[...remotePosts.map(p=>{const local=accountState.posts.find(x=>x.id===p.id);return local?{...p,comments:[...p.comments,...local.comments],reported:local.reported}:p;}),...accountState.posts.filter(p=>!p.id.startsWith('db_'))]};
-  const updateQuotes=(quotes:Record<string,Quote>)=>setQuoteCache(prev=>{const next={...prev,...quotes};try{localStorage.setItem(QUOTE_KEY,JSON.stringify(next));}catch{}return next;});
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadAuthSession());
+  const activeUid = authSession?.uid ?? GUEST_UID;
+
+  const [state, setState] = useState<NiloAppState>(() => {
+    const initialUid = loadAuthSession()?.uid ?? GUEST_UID;
+    const loaded = loadUserState(initialUid);
+    const cachedQuotes = loadQuotesCache();
+    return applyQuotesMapToState({ ...loaded, theme: 'light' }, cachedQuotes.quotes);
+  });
+
   const [activeTab, setActiveTab] = useState<MainTab>('inicio');
-  const [bolsoSubTab, setBolsoSubTab] = useState<BolsoSubTab>('visao');
+  const [financasSubTab, setFinancasSubTab] = useState<FinancasSubTab>('visao');
   const [investirSubTab, setInvestirSubTab] = useState<InvestirSubTab>('hub');
   const [selectedTicker, setSelectedTicker] = useState<string>('ITSA4');
-  const [conectaSubTab, setConectaSubTab] = useState<ConectaSubTab>('feed');
+  const [academiaSubTab, setAcademiaSubTab] = useState<AcademiaSubTab>('academia');
   const [menuSubView, setMenuSubView] = useState<MenuSubView>('hub');
 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [assistantOpen, setAssistantOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authError, setAuthError] = useState('');
   const [quotesSyncing, setQuotesSyncing] = useState(false);
-  const [lastQuotesSyncAt, setLastQuotesSyncAt] = useState<string | null>(null);
+  const [lastQuotesSyncAt, setLastQuotesSyncAt] = useState<string | null>(
+    () => loadQuotesCache().fetchedAt
+  );
   const stateRef = useRef(state);
-  stateRef.current=state;
-  useEffect(()=>{let cancelled=false;setRemotePosts([]);setLikesBusy([]);
-    const load=async()=>{try{const headers:Record<string,string>={};if(firebaseUser)headers.Authorization=`Bearer ${await firebaseUser.getIdToken()}`;const res=await fetch('/api/community/posts',{headers,cache:'no-store'});if(res.ok){const data=await res.json();if(!cancelled&&Array.isArray(data.posts))setRemotePosts(data.posts);}}catch{}};
-    void load();const timer=window.setInterval(load,30000);return()=>{cancelled=true;clearInterval(timer);};
-  },[firebaseUser]);
+  stateRef.current = state;
 
-  // Real-time B3 stock/FII quotes sync (with offline fallback to persisted localStorage)
+  useEffect(() => {
+    initGlobalErrorLogging();
+  }, []);
+
+  useEffect(() => {
+    saveUserState(activeUid, state);
+  }, [activeUid, state]);
+
+  useEffect(() => {
+    if (!CLOUD_ENABLED) return;
+    if (authSession) {
+      fetchCloudState()
+        .then((res) => {
+          if (res.ok && res.data && typeof res.data === 'object') {
+            setState({ ...hydrateNiloState(res.data), theme: 'light' });
+          }
+        })
+        .catch(() => {});
+    }
+  }, [authSession]);
+
+  useEffect(() => {
+    if (!CLOUD_ENABLED || !authSession) return;
+    const timer = setTimeout(() => {
+      void syncCloudState(state);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [state, authSession]);
+
   const refreshMarketQuotes = async () => {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     const b3Tickers = stateRef.current.assets
       .filter((a) => a.assetClass !== 'Renda Fixa' && /^[A-Z]{4}\d{1,2}[A-Z]?$/.test(a.ticker))
       .map((a) => a.ticker)
@@ -79,30 +147,15 @@ export default function App() {
 
     setQuotesSyncing(true);
     try {
-      const res = await fetch(
-        `/api/market/quotes?tickers=${encodeURIComponent(b3Tickers.join(','))}`
-      );
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        quotes?: Record<
-          string,
-          {
-            price: number;
-            dayChangePct: number;
-            updatedAt: string;
-            source: string;
-            historyPoints?: { label: string; value: number }[];
-          }
-        >;
-        fetchedAt?: string;
-      };
-      const quotesMap = data.quotes;
-      if (!quotesMap || Object.keys(quotesMap).length === 0) return;
-
-      updateQuotes(quotesMap);
-      setLastQuotesSyncAt(data.fetchedAt ?? new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+      const result = await fetchQuotesWithCache(b3Tickers);
+      if (result.quotes && Object.keys(result.quotes).length > 0) {
+        setState((prev) => applyQuotesMapToState(prev, result.quotes));
+      }
+      if (result.fetchedAt) {
+        setLastQuotesSyncAt(result.fetchedAt);
+      }
     } catch {
-      // Offline or transient network error — keep persisted quotes gracefully
+      // Fallback para cache local
     } finally {
       setQuotesSyncing(false);
     }
@@ -111,30 +164,12 @@ export default function App() {
   const importLiveTicker = async (rawTicker: string): Promise<boolean> => {
     const clean = rawTicker.trim().toUpperCase();
     if (!/^[A-Z]{4}\d{1,2}[A-Z]?$/.test(clean)) return false;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
 
-    const context=accountRef.current;
     setQuotesSyncing(true);
     try {
-      const res = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(clean)}`);
-      if (!res.ok) return false;
-      const data = (await res.json()) as {
-        quotes?: Record<
-          string,
-          {
-            ticker: string;
-            name: string;
-            price: number;
-            dayChangePct: number;
-            updatedAt: string;
-            source: string;
-            historyPoints?: { label: string; value: number }[];
-          }
-        >;
-      };
-      const live = data.quotes?.[clean];
-      if (!live || accountRef.current!==context) return false;
-      updateQuotes({[clean]:live});
+      const res = await fetchSingleQuoteWithCache(clean);
+      const live = res.quote;
+      if (!live) return false;
 
       const isFii = clean.endsWith('11') && !['BOVA11', 'IVVB11', 'SMAL11', 'HASH11'].includes(clean);
       const inferredSector: Asset['sector'] = isFii
@@ -151,18 +186,21 @@ export default function App() {
         name: live.name,
         assetClass: isFii ? 'FIIs' : 'Ações',
         sector: inferredSector,
-        price: 0,
-        dayChangePct: 0,
-        source: "Cotação disponível no cache de mercado",
-        updatedAt: "",
-        isIntegrated: false,
-        historyPoints: [],
+        price: live.price,
+        dayChangePct: live.dayChangePct,
+        source: live.source,
+        updatedAt: live.updatedAt,
+        isIntegrated: true,
+        historyPoints:
+          Array.isArray(live.historyPoints) && live.historyPoints.length > 0
+            ? live.historyPoints
+            : [{ label: 'Atual', value: live.price }],
         dividendHistory: [],
         risks: ['Verifique balanços trimestrais e comunicados oficiais no RI da companhia.'],
-        sectorNote: 'Cotação B3 fornecida pelo Yahoo Finance; pode haver atraso. Complete indicadores fundamentalistas na aba Editar se desejar.',
+        sectorNote: 'Cotação atualizada com cache local. Complete indicadores fundamentalistas na aba Atualizar se desejar.',
       };
 
-      if(!accountRef.current.draft.state.assets.some(a=>a.ticker===clean))handleAddAsset(newAsset);
+      handleAddAsset(newAsset);
       setSelectedTicker(live.ticker);
       return true;
     } catch {
@@ -173,6 +211,8 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!CLOUD_ENABLED) return;
+
     void refreshMarketQuotes();
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -189,11 +229,15 @@ export default function App() {
       window.clearInterval(interval);
       window.removeEventListener('online', handleBackOnline);
     };
-  }, [firebaseUser]);
+  }, []);
 
-  // Sync Tailwind dark class
+  // Tema CLARO único
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', state.theme === 'dark');
+    document.documentElement.classList.remove('dark');
+    document.documentElement.style.colorScheme = 'light';
+    if (state.theme !== 'light') {
+      setState((prev) => (prev.theme === 'light' ? prev : { ...prev, theme: 'light' }));
+    }
   }, [state.theme]);
 
   const unreadNotifications = state.notifications.filter((n) => !n.read).length;
@@ -201,35 +245,92 @@ export default function App() {
 
   const navigateToTab = (tab: MainTab, sub?: string) => {
     setActiveTab(tab);
-    if (tab === 'bolso' && sub) {
-      setBolsoSubTab(sub as BolsoSubTab);
+    if (tab === 'financas' && sub) {
+      setFinancasSubTab(sub as FinancasSubTab);
     } else if (tab === 'investir' && sub) {
       setInvestirSubTab(sub as InvestirSubTab);
-    } else if (tab === 'conecta' && sub) {
-      setConectaSubTab(sub as ConectaSubTab);
+    } else if (tab === 'academia') {
+      const requested = (sub as AcademiaSubTab) || 'academia';
+      if (
+        (requested === 'feed' || requested === 'carteiras') &&
+        !FEATURES.community
+      ) {
+        setAcademiaSubTab('academia');
+      } else if (requested === 'jornada' && !FEATURES.xpGamification) {
+        setAcademiaSubTab('academia');
+      } else {
+        setAcademiaSubTab(requested);
+      }
     } else if (tab === 'menu') {
-      setMenuSubView((sub as MenuSubView) || 'hub');
+      const requested = (sub as MenuSubView) || 'hub';
+      if (requested === 'avatar' && !FEATURES.extraAvatars) {
+        setMenuSubView('hub');
+      } else if (requested === 'loja' && !FEATURES.store) {
+        setMenuSubView('hub');
+      } else if (requested === 'conquistas' && !FEATURES.xpGamification) {
+        setMenuSubView('hub');
+      } else {
+        setMenuSubView(requested);
+      }
     }
     window.scrollTo(0, 0);
   };
 
-  // Determine back button availability and title
-  const subviewContext = (() => {
+  // Cabeçalho padrão de telas internas: botão voltar circular 44px + título + CTA
+  const subviewContext: {
+    canBack: boolean;
+    title?: string;
+    goBack: () => void;
+    ctaLabel?: string;
+    onCta?: () => void;
+  } = (() => {
+    if (activeTab === 'financas' && financasSubTab !== 'visao') {
+      const labels: Record<FinancasSubTab, string> = {
+        visao: '',
+        lancamentos: 'Movimentações',
+        holerite: 'Minha Renda',
+        orcamento: 'Orçamento',
+        metas: 'Cofres e Metas',
+      };
+      return {
+        canBack: true,
+        title: labels[financasSubTab],
+        goBack: () => setFinancasSubTab('visao'),
+        ctaLabel: financasSubTab === 'lancamentos' ? 'Ver resumo' : 'Movimentações',
+        onCta: () =>
+          setFinancasSubTab(financasSubTab === 'lancamentos' ? 'visao' : 'lancamentos'),
+      };
+    }
     if (activeTab === 'investir' && investirSubTab === 'ficha') {
-      return { canBack: true, title: selectedTicker, goBack: () => setInvestirSubTab('buscar') };
+      return {
+        canBack: true,
+        title: selectedTicker,
+        goBack: () => setInvestirSubTab('buscar'),
+        ctaLabel: 'Simular aporte',
+        onCta: () => setInvestirSubTab('motor'),
+      };
     }
     if (activeTab === 'investir' && investirSubTab !== 'hub') {
       const labels: Record<InvestirSubTab, string> = {
         hub: '',
-        buscar: 'Buscar ativos',
+        buscar: 'Mercado e Ativos',
         ficha: selectedTicker,
         carteira: 'Minha Carteira',
-        motor: 'Motor de Aportes',
-        rankings: 'Rankings',
+        motor: 'Nilo Fusion · Aportes',
+        rankings: 'Análise Nilo',
         estrategias: 'Estratégias',
         calculadoras: 'Calculadoras',
+        ferramentas: 'Ferramentas',
+        renda_variavel: 'Aportes e Opções',
       };
-      return { canBack: true, title: labels[investirSubTab], goBack: () => setInvestirSubTab('hub') };
+      return {
+        canBack: true,
+        title: labels[investirSubTab],
+        goBack: () => setInvestirSubTab('hub'),
+        ctaLabel: investirSubTab === 'carteira' ? 'Nilo Fusion' : 'Minha Carteira',
+        onCta: () =>
+          setInvestirSubTab(investirSubTab === 'carteira' ? 'motor' : 'carteira'),
+      };
     }
     if (activeTab === 'menu' && menuSubView !== 'hub') {
       const labels: Record<MenuSubView, string> = {
@@ -242,12 +343,20 @@ export default function App() {
         ajuda: 'Ajuda e Suporte',
         legal: 'Privacidade e Termos',
       };
-      return { canBack: true, title: labels[menuSubView], goBack: () => setMenuSubView('hub') };
+      return {
+        canBack: true,
+        title: labels[menuSubView],
+        goBack: () => setMenuSubView('hub'),
+        ctaLabel: menuSubView === 'configuracoes' ? 'Exportar JSON' : 'Configurações',
+        onCta: () =>
+          menuSubView === 'configuracoes'
+            ? handleExportBackup()
+            : setMenuSubView('configuracoes'),
+      };
     }
     return { canBack: false, title: undefined, goBack: () => {} };
   })();
 
-  // Handlers
   const handleSavePayslip = (payslip: PayslipData) => {
     setState((prev) => ({ ...prev, payslip }));
   };
@@ -316,7 +425,7 @@ export default function App() {
   const handleUpdateAsset = (updated: Asset) => {
     setState((prev) => ({
       ...prev,
-      assets: prev.assets.map(a=>a.ticker===updated.ticker ? {...updated,price:quoteCache[a.ticker]?.price===updated.price?a.price:updated.price,dayChangePct:a.dayChangePct,historyPoints:a.historyPoints,isIntegrated:a.isIntegrated}:a),
+      assets: prev.assets.map((a) => (a.ticker === updated.ticker ? updated : a)),
     }));
   };
 
@@ -332,10 +441,14 @@ export default function App() {
     });
   };
 
-  const handleAddPortfolioTx = (tx: Omit<PortfolioTransaction, 'id'>): boolean => {
-    const next=[...accountRef.current.draft.state.portfolioTransactions,{...tx,id:crypto.randomUUID()}];
-    if(!validatePortfolioTransactions(next)){window.alert('Operação inválida: saldo insuficiente na data da venda ou em uma venda posterior.');return false;}
-    setState(prev=>({...prev,portfolioTransactions:next}));return true;
+  const handleAddPortfolioTx = (tx: Omit<PortfolioTransaction, 'id'>) => {
+    setState((prev) => ({
+      ...prev,
+      portfolioTransactions: [
+        ...prev.portfolioTransactions,
+        { ...tx, id: `ptx_${Date.now()}` },
+      ],
+    }));
   };
 
   const handleAddDividend = (d: Omit<DividendRecord, 'id'>) => {
@@ -362,31 +475,17 @@ export default function App() {
       ? portfolio.allocationByClass.map((a) => ({ label: a.label, pct: a.pct }))
       : undefined;
 
-    if (firebaseUser) {
-      const context=accountRef.current;
-      firebaseUser
-        .getIdToken()
-        .then((token) =>
-          fetch('/api/community/posts', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              content,
-              group,
-              authorName: state.profile.name,
-              sharedAllocation,
-            }),
-          })
-        )
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { post?: CommunityPost } | null) => {
-          if (data?.post && context===accountRef.current) setRemotePosts(prev=>[data.post!,...prev.filter(p=>p.id!==data.post!.id)]);
+    if (FEATURES.community && CLOUD_ENABLED && authSession) {
+      publishCommunityPost()
+        .then((res) => {
+          if (res.ok && res.data) {
+            setState((prev) => ({
+              ...prev,
+              posts: [res.data!, ...prev.posts],
+            }));
+          }
         })
         .catch(() => {});
-      return;
     }
 
     setState((prev) => ({
@@ -410,26 +509,28 @@ export default function App() {
     }));
   };
 
-  const handleSignInGoogle = async () => {
+  const handleSaveLocalProfile = async (name: string, email?: string) => {
     setAuthError('');
-    try {
-      if (!auth) throw Error("Firebase não configurado");
-      await signInWithPopup(auth, googleAuthProvider);
-    } catch {
-      setAuthError('Não foi possível concluir o login com Google neste momento.');
-    }
+    const { session, state: nextState } = startLocalProfileSession(name, email);
+    setAuthSession(session);
+    setState({ ...nextState, theme: 'light' });
   };
 
-  const handleSignOutGoogle = async () => {
+  const handleSignOutLocal = async () => {
     setAuthError('');
-    if (auth) await signOut(auth);
+    clearAuthSession();
+    setAuthSession(null);
   };
 
   const handleDeleteAllAccountData = async () => {
     setAuthError('');
-    const context=accountRef.current;
-    if(!await deleteData()){setAuthError('Exclusão não confirmada. Seus dados foram preservados.');return;}
-    if(firebaseUser&&auth&&accountRef.current===context&&auth.currentUser?.uid===firebaseUser.uid){try{await signOut(auth);}catch{setAuthError('Dados excluídos. Não foi possível encerrar a sessão.');}}
+    if (CLOUD_ENABLED) {
+      await deleteCloudState();
+    }
+    clearUserState(activeUid);
+    clearAuthSession();
+    setAuthSession(null);
+    setState(INITIAL_STATE);
   };
 
   const handleCompleteLessonQuiz = (lesson: AcademyLesson) => {
@@ -461,7 +562,9 @@ export default function App() {
             id: `notif_${Date.now()}`,
             category: 'Academia',
             title: 'Aula concluída na Academia Nilo',
-            message: `Você recebeu +${lesson.xpReward} XP e +${lesson.coinReward} moedas em "${lesson.title}".`,
+            message: FEATURES.xpGamification
+              ? `Você recebeu +${lesson.xpReward} XP e +${lesson.coinReward} moedas em "${lesson.title}".`
+              : `Você concluiu a aula "${lesson.title}" na Academia Nilo.`,
             timestamp: 'Agora',
             sourceNote: 'Academia Nilo',
             read: false,
@@ -552,7 +655,7 @@ export default function App() {
   };
 
   const handleExportBackup = () => {
-    const blob = new Blob([JSON.stringify(accountState, null, 2)], {
+    const blob = new Blob([JSON.stringify(state, null, 2)], {
       type: 'application/json',
     });
     const url = URL.createObjectURL(blob);
@@ -565,20 +668,41 @@ export default function App() {
 
   const handleImportBackup = (jsonStr: string): { ok: boolean; message: string } => {
     try {
-      const parsed = validateState(JSON.parse(jsonStr));
-      if(!parsed) return {ok:false,message:'Arquivo JSON inválido ou incompatível com o formato do Nilo.'};
-      setState(firebaseUser?{...parsed,profile:{...parsed.profile,name:firebaseUser.displayName??parsed.profile.name,email:firebaseUser.email??parsed.profile.email}}:parsed);
+      const parsed = JSON.parse(jsonStr) as Partial<NiloAppState>;
+      if (!parsed || typeof parsed !== 'object' || !parsed.profile || !Array.isArray(parsed.assets)) {
+        return { ok: false, message: 'Arquivo JSON inválido ou incompatível com o formato do Nilo.' };
+      }
+      setState({ ...hydrateNiloState(parsed), theme: 'light' });
       return { ok: true, message: 'Backup restaurado com sucesso!' };
     } catch {
       return { ok: false, message: 'Erro ao ler o arquivo JSON selecionado.' };
     }
   };
 
-  if(authLoading) return <div role="status">Carregando sessão...</div>;
+  const [currentPath, setCurrentPath] = useState(() => window.location.pathname);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setCurrentPath(window.location.pathname);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  if (['/privacidade', '/termos', '/excluir-conta'].includes(currentPath)) {
+    return (
+      <PublicPages
+        path={currentPath}
+        onBack={() => {
+          window.history.pushState({}, '', '/');
+          setCurrentPath('/');
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-transparent text-[#102F38] dark:text-[#E4F5F6] flex flex-col">
-      {syncStatus && <div role="status" className="px-4 py-2 text-sm bg-[#E4F5F6] text-[#03454F]">{syncStatus} {conflict && <><button className="underline mx-2" onClick={handleExportBackup}>Exportar backup local</button><button className="underline mx-2" onClick={()=>void restore()}>Restaurar versão da nuvem</button></>}</div>}
-      {deleting && <div role="status" className="px-4 py-2">Excluindo dados…</div>}
+    <div className="min-h-screen bg-fundo text-texto flex flex-col">
       <OfflineBanner />
       <TopHeader
         activeTab={activeTab}
@@ -588,21 +712,11 @@ export default function App() {
         subviewTitle={subviewContext.title}
         unreadNotifications={unreadNotifications}
         onOpenNotifications={() => setNotificationsOpen(true)}
-        onOpenProfile={() => navigateToTab('menu', 'configuracoes')}
-        onOpenAssistant={() => setAssistantOpen(true)}
         hideValues={state.hideValues}
         onToggleHideValues={() =>
           setState((prev) => ({ ...prev, hideValues: !prev.hideValues }))
         }
-        theme={state.theme}
-        onToggleTheme={() =>
-          setState((prev) => ({
-            ...prev,
-            theme: prev.theme === 'light' ? 'dark' : 'light',
-          }))
-        }
-        isAuthenticated={Boolean(firebaseUser)}
-        onOpenAuth={() => setAuthModalOpen(true)}
+        avatar={state.avatar}
         userName={state.profile.name}
         level={levelInfo.level}
         coins={state.gamification.coins}
@@ -611,6 +725,7 @@ export default function App() {
           setSelectedTicker(ticker);
           navigateToTab('investir', 'ficha');
         }}
+        onOpenAuth={() => setAuthModalOpen(true)}
       />
 
       <DesktopTickerTape
@@ -622,46 +737,53 @@ export default function App() {
         }}
       />
 
-      <div className="flex-1 flex max-w-[1360px] w-full mx-auto">
-        <main key={owner}
-          className={`flex-1 min-w-0 pb-24 lg:py-6 lg:pb-12 lg:px-8 ${
-            activeTab === 'inicio' ? 'px-0 pt-0' : 'px-4 py-4'
-          }`}
-        >
+      <div className="flex-1 flex w-full">
+        <main className="nilo-container flex-1 min-w-0 py-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:py-6 md:pb-12">
+          {subviewContext.canBack && (
+            <div className="w-full max-w-[1120px] mx-auto mb-4 flex items-center justify-between gap-2 pb-3 border-b border-divisor">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={subviewContext.goBack}
+                  aria-label="Voltar"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-superficie border border-borda-sutil text-petroleo flex items-center justify-center shrink-0 hover:bg-superficie-suave active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
+                >
+                  <ChevronLeft size={24} className="-ml-0.5" />
+                </button>
+                <h2 className="font-display text-[17px] sm:text-[20px] font-bold text-petroleo truncate">
+                  {subviewContext.title}
+                </h2>
+              </div>
+
+              {subviewContext.ctaLabel && subviewContext.onCta && (
+                <button
+                  type="button"
+                  onClick={subviewContext.onCta}
+                  className="nilo-botao min-h-[44px] px-4 rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  {subviewContext.ctaLabel}
+                </button>
+              )}
+            </div>
+          )}
+
           {activeTab === 'inicio' && (
             <HomeDashboard
               state={state}
               unreadNotifications={unreadNotifications}
-              isAuthenticated={Boolean(firebaseUser)}
               onOpenNotifications={() => setNotificationsOpen(true)}
-              onOpenAuth={() => setAuthModalOpen(true)}
               onToggleHideValues={() =>
                 setState((prev) => ({ ...prev, hideValues: !prev.hideValues }))
               }
-              onUpdateWidgets={(widgets) => setState((prev) => ({ ...prev, widgets }))}
-              onResetWidgets={() =>
-                setState((prev) => ({ ...prev, widgets: DEFAULT_WIDGETS }))
-              }
-              onToggleAvatarOnHome={() =>
-                setState((prev) => ({
-                  ...prev,
-                  avatar: { ...prev.avatar, showOnHome: !prev.avatar.showOnHome },
-                }))
-              }
               onNavigateTab={navigateToTab}
-              onSelectAsset={(ticker) => {
-                setSelectedTicker(ticker);
-                navigateToTab('investir', 'ficha');
-              }}
-              onOpenAssistant={() => setAssistantOpen(true)}
             />
           )}
 
-          {activeTab === 'bolso' && (
-            <BolsoView
+          {activeTab === 'financas' && (
+            <FinancasView
               state={state}
-              subTab={bolsoSubTab}
-              onChangeSubTab={setBolsoSubTab}
+              subTab={financasSubTab}
+              onChangeSubTab={setFinancasSubTab}
               onSavePayslip={handleSavePayslip}
               onAddTransaction={handleAddTransaction}
               onUpdateTransaction={handleUpdateTransaction}
@@ -701,24 +823,60 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'conecta' && (
-            <ConectaView
+          {activeTab === 'academia' && (
+            <AcademiaView
               state={state}
-              subTab={conectaSubTab}
-              onChangeSubTab={setConectaSubTab}
+              subTab={academiaSubTab}
+              onChangeSubTab={setAcademiaSubTab}
               onAddPost={handleAddPost}
-              isAuthenticated={Boolean(firebaseUser)}
+              isAuthenticated={Boolean(authSession)}
               onToggleLikePost={(postId) => {
-                if(postId.startsWith('db_')){
-                  if(!firebaseUser||likesBusy.includes(postId))return;
-                  const context=accountRef.current;const liked=!remotePosts.find(p=>p.id===postId)?.likedByMe;
-                  setLikesBusy(prev=>[...prev,postId]);
-                  void (async()=>{try{const res=await fetch(`/api/community/posts/${encodeURIComponent(postId)}/like`,{method:'POST',headers:{Authorization:`Bearer ${await firebaseUser.getIdToken()}`,'Content-Type':'application/json'},body:JSON.stringify({liked})});if(!res.ok)throw Error();const data=await res.json();if(context===accountRef.current)setRemotePosts(prev=>prev.map(p=>p.id===postId?{...p,likes:data.likes,likedByMe:data.likedByMe}:p));}catch{if(context===accountRef.current)window.alert('Não foi possível registrar a curtida. Tente novamente.');}finally{if(context===accountRef.current)setLikesBusy(prev=>prev.filter(id=>id!==postId));}})();return;
+                if (FEATURES.community && CLOUD_ENABLED && authSession && postId.startsWith('db_')) {
+                  void toggleCommunityLike();
                 }
-                setState(prev=>({...prev,posts:prev.posts.map(p=>p.id===postId?{...p,likedByMe:!p.likedByMe,likes:p.likedByMe?Math.max(0,p.likes-1):p.likes+1}:p)}));
+                setState((prev) => ({
+                  ...prev,
+                  posts: prev.posts.map((p) =>
+                    p.id === postId
+                      ? {
+                          ...p,
+                          likedByMe: !p.likedByMe,
+                          likes: p.likedByMe ? Math.max(0, p.likes - 1) : p.likes + 1,
+                        }
+                      : p
+                  ),
+                }));
               }}
-              onAddComment={(postId,text)=>setState(prev=>{const post=prev.posts.find(p=>p.id===postId)??remotePosts.find(p=>p.id===postId);if(!post)return prev;const local={...post,comments:[...(prev.posts.find(p=>p.id===postId)?.comments??[]),{id:crypto.randomUUID(),author:prev.profile.name,text,createdAt:'Agora',isLocal:true}]};return {...prev,posts:[local,...prev.posts.filter(p=>p.id!==postId)]};})}
-              onReportPost={postId=>setState(prev=>{const post=prev.posts.find(p=>p.id===postId)??remotePosts.find(p=>p.id===postId);return post?{...prev,posts:[{...post,reported:true},...prev.posts.filter(p=>p.id!==postId)]}:prev;})}
+              onAddComment={(postId, text) =>
+                setState((prev) => ({
+                  ...prev,
+                  posts: prev.posts.map((p) =>
+                    p.id === postId
+                      ? {
+                          ...p,
+                          comments: [
+                            ...p.comments,
+                            {
+                              id: `c_${Date.now()}`,
+                              author: prev.profile.name,
+                              text,
+                              createdAt: 'Agora',
+                              isLocal: true,
+                            },
+                          ],
+                        }
+                      : p
+                  ),
+                }))
+              }
+              onReportPost={(postId) =>
+                setState((prev) => ({
+                  ...prev,
+                  posts: prev.posts.map((p) =>
+                    p.id === postId ? { ...p, reported: true } : p
+                  ),
+                }))
+              }
               onBlockAuthor={(authorName) =>
                 setState((prev) => ({
                   ...prev,
@@ -730,7 +888,6 @@ export default function App() {
               onCompleteLessonQuiz={handleCompleteLessonQuiz}
               onCompleteChallenge={handleCompleteChallenge}
               onNavigateTab={navigateToTab}
-              onOpenAssistant={() => setAssistantOpen(true)}
             />
           )}
 
@@ -741,7 +898,9 @@ export default function App() {
               onChangeSubView={setMenuSubView}
               onNavigateTab={navigateToTab}
               onOpenNotifications={() => setNotificationsOpen(true)}
-              onOpenAssistant={() => setAssistantOpen(true)}
+              onToggleHideValues={() =>
+                setState((prev) => ({ ...prev, hideValues: !prev.hideValues }))
+              }
               onBuyStoreItem={handleBuyStoreItem}
               onEquipItem={handleEquipItem}
               onUpdateAvatarSettings={(patch) =>
@@ -751,7 +910,6 @@ export default function App() {
                 }))
               }
               onUpdateProfile={(profile) => setState((prev) => ({ ...prev, profile }))}
-              onSetTheme={(theme) => setState((prev) => ({ ...prev, theme }))}
               onAddOtherAsset={(item: Omit<OtherAssetItem, 'id'>) =>
                 setState((prev) => ({
                   ...prev,
@@ -770,21 +928,21 @@ export default function App() {
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
               onResetAllData={() => {
-                setState(firebaseUser?freshAccount(firebaseUser.displayName??'Investidor',firebaseUser.email??''):structuredClone(INITIAL_STATE));
+                clearUserState(activeUid);
+                setState(INITIAL_STATE);
               }}
               authUser={
-                firebaseUser
+                authSession
                   ? {
-                      uid: firebaseUser.uid,
-                      email: firebaseUser.email ?? '',
-                      displayName: firebaseUser.displayName ?? state.profile.name,
+                      uid: authSession.uid,
+                      email: authSession.email,
+                      displayName: authSession.name || state.profile.name,
                     }
                   : null
               }
               authError={authError}
               onOpenAuth={() => setAuthModalOpen(true)}
-              onSignInGoogle={handleSignInGoogle}
-              onSignOutGoogle={handleSignOutGoogle}
+              onSignOutLocal={handleSignOutLocal}
             />
           )}
         </main>
@@ -821,26 +979,22 @@ export default function App() {
         }
       />
 
-      <AssistantModal
-        open={assistantOpen}
-        onClose={() => setAssistantOpen(false)}
-        state={state}
-      />
-
       <AuthScreen
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         authUser={
-          firebaseUser
+          authSession
             ? {
-                uid: firebaseUser.uid,
-                email: firebaseUser.email ?? '',
-                displayName: firebaseUser.displayName ?? state.profile.name,
+                uid: authSession.uid,
+                email: authSession.email,
+                displayName: authSession.name || state.profile.name,
               }
             : null
         }
         authError={authError}
         lgpdAccepted={state.profile.lgpdConsentAccepted}
+        defaultName={state.profile.name}
+        defaultEmail={state.profile.email}
         onAcceptLgpd={(accepted) =>
           setState((prev) => ({
             ...prev,
@@ -853,8 +1007,8 @@ export default function App() {
             },
           }))
         }
-        onSignInGoogle={handleSignInGoogle}
-        onSignOutGoogle={handleSignOutGoogle}
+        onSaveLocalProfile={handleSaveLocalProfile}
+        onSignOutLocal={handleSignOutLocal}
         onExportBackup={handleExportBackup}
         onDeleteAllAccountData={handleDeleteAllAccountData}
       />

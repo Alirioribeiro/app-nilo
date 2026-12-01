@@ -5,10 +5,22 @@ import type { Asset, PortfolioTransaction, ValuationSettings } from '../src/type
 import {
   calcROIC,
   calcROE,
+  calcPassiveIncomeCapital,
+  calcFinancialIndependence,
   computePortfolioSummary,
+  computeMonthlyCashflow,
   evaluateAssetValuation,
   scoreAssetsForAporte,
+  validatePortfolioSellTransactions,
+  validateBackupState,
+  calcYieldOnCost,
+  calcSharesMissingForTargetIncome,
+  calcSyntheticCoveredCall,
+  calcSecuredPut,
+  calcTargetPriceForTargetYield,
 } from '../src/utils/finance.ts';
+import { localRuleBasedEngine } from '../src/services/assistant.ts';
+import { generateDiagnosticReport } from '../src/services/logger.ts';
 
 function assertApprox(actual: number, expected: number, tolerance = 1e-4, label = 'Valor') {
   assert.ok(
@@ -269,3 +281,161 @@ describe('3. ROE, ROIC e Pontuação Fundamentalista (ITSA4 e WEGE3)', () => {
     assert.ok(result.candidates[1].warnings.length >= 1, 'Deve emitir alerta de rentabilidade negativa/nula');
   });
 });
+
+describe('4. Testes de Regressão (Venda Acima do Saldo, Taxa Zero, Competência do Holerite e Backup Inválido)', () => {
+  it('rejeita venda acima do saldo na data ou saldo insuficiente', () => {
+    const txsValid: PortfolioTransaction[] = [
+      { id: '1', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10, costs: 0, date: '2026-01-01' },
+      { id: '2', ticker: 'ITSA4', type: 'venda', quantity: 50, unitPrice: 12, costs: 0, date: '2026-01-02' },
+    ];
+    const resValid = validatePortfolioSellTransactions(txsValid);
+    assert.equal(resValid.valid, true, 'Venda parcial válida deve ser aceita');
+
+    const txsOverSell: PortfolioTransaction[] = [
+      { id: '1', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10, costs: 0, date: '2026-01-01' },
+      { id: '2', ticker: 'ITSA4', type: 'venda', quantity: 150, unitPrice: 12, costs: 0, date: '2026-01-02' },
+    ];
+    const resInvalid = validatePortfolioSellTransactions(txsOverSell);
+    assert.equal(resInvalid.valid, false, 'Venda acima do saldo deve ser rejeitada');
+  });
+
+  it('exige taxa positiva para meta positiva em renda passiva e independência financeira', () => {
+    const piZeroRate = calcPassiveIncomeCapital(2000, 0);
+    assert.equal(piZeroRate.reachable, false, 'Taxa zero não pode indicar meta atingida para renda positiva');
+    assert.equal(piZeroRate.neededCapital, Number.POSITIVE_INFINITY, 'Taxa zero exige capital infinito');
+
+    const fiZeroRate = calcFinancialIndependence(5000, 4, 100000, 500, 0);
+    assert.equal(fiZeroRate.reachable, false, 'Taxa real zero sem aportes suficientes não atinge FI');
+  });
+
+  it('calcula comprometimento salarial apenas na competência do holerite', () => {
+    const testState = {
+      ...INITIAL_STATE,
+      payslip: {
+        ...INITIAL_STATE.payslip,
+        netSalary: 5000,
+        benefits: 1000,
+        otherIncome: 0,
+        referenceMonth: '2026-05',
+      },
+      transactions: [
+        { id: 'e1', type: 'despesa' as const, category: 'Moradia' as const, amount: 2000, date: '2026-05-10', title: 'Aluguel', paid: true, recurring: false },
+      ],
+    };
+
+    const cashflowInCompetencia = computeMonthlyCashflow(testState, '2026-05');
+    assert.equal(cashflowInCompetencia.salaryExpected, 6000);
+    assert.equal(cashflowInCompetencia.salaryCommitmentPct > 0, true);
+
+    const cashflowOutside = computeMonthlyCashflow(testState, '2026-06');
+    assert.equal(cashflowOutside.salaryExpected, 0, 'Fora da competência, salário esperado deve ser 0');
+  });
+
+  it('rejeita backups estruturalmente inválidos ou malformados', () => {
+    const invalidBackup1 = null;
+    const res1 = validateBackupState(invalidBackup1);
+    assert.equal(res1.valid, false);
+
+    const invalidBackup2 = { assets: [], portfolioTransactions: 'not-an-array' };
+    const res2 = validateBackupState(invalidBackup2);
+    assert.equal(res2.valid, false, 'portfolioTransactions não array deve ser rejeitado');
+
+    const validBackup = {
+      ...INITIAL_STATE,
+    };
+    const resValid = validateBackupState(validBackup);
+    assert.equal(resValid.valid, true, 'Backup estruturado válido deve ser aceito');
+  });
+});
+
+describe('5. Testes de Renda Variável, Yield on Cost e Opções', () => {
+  it('calcula Yield on Cost (YoC) corretamente', () => {
+    // Div anual R$ 1,20 / Preço médio R$ 10,00 = 12%
+    const yoc = calcYieldOnCost(1.2, 10.0);
+    assertApprox(yoc, 12.0, 1e-4);
+
+    // Preço médio zero ou negativo não deve explodir
+    assert.equal(calcYieldOnCost(1.2, 0), 0);
+  });
+
+  it('calcula cotas faltantes para renda-alvo mensal', () => {
+    // Alvo mensal R$ 1.500 -> Anual R$ 18.000
+    // Div anual por ação R$ 1,20. Carteira atual: 500 cotas -> R$ 600/ano
+    // Faltam R$ 17.400/ano -> 17400 / 1.20 = 14.500 cotas -> teto ceil = 14.500 cotas
+    const res = calcSharesMissingForTargetIncome(1500, 500, 1.2, 12.0);
+    assert.equal(res.targetAnnual, 18000);
+    assert.equal(res.currentAnnualIncome, 600);
+    assert.equal(res.missingAnnualIncome, 17400);
+    assert.equal(res.sharesNeededForMissing, 14500);
+    assert.equal(res.missingCapital, 14500 * 12.0);
+  });
+
+  it('calcula métricas de venda coberta (dividendo sintético)', () => {
+    // Stock R$ 25, Strike R$ 27, Prêmio R$ 1.20
+    const cc = calcSyntheticCoveredCall(25, 27, 1.20);
+    assertApprox(cc.rocPct, (1.20 / 25) * 100, 1e-4);
+    assertApprox(cc.effectiveBuyPrice, 25 - 1.20, 1e-4);
+    assertApprox(cc.breakEven, 25 - 1.20, 1e-4);
+    assert.ok(cc.riskNote.length > 0);
+  });
+
+  it('calcula métricas de venda de put (compra premiada)', () => {
+    // Strike R$ 24, Prêmio R$ 1.00
+    const put = calcSecuredPut(24, 1.00);
+    assertApprox(put.rocPct, (1.00 / 24) * 100, 1e-4);
+    assertApprox(put.effectiveBuyPrice, 24 - 1.00, 1e-4);
+    assert.ok(put.riskNote.length > 0);
+  });
+
+  it('calcula preço teto para yield alvo', () => {
+    // Div R$ 1,20, Yield alvo 8% -> Preço teto = 1.20 / 0.08 = R$ 15,00
+    const targetPrice = calcTargetPriceForTargetYield(1.20, 8.0);
+    assert.ok(targetPrice !== null);
+    assertApprox(targetPrice!, 15.0, 1e-4);
+
+    assert.equal(calcTargetPriceForTargetYield(1.20, 0), null);
+  });
+});
+
+describe('6. Testes do Assistente Nilo Conversacional e Diagnóstico', () => {
+  it('responde sobre gastos do mês usando dados do usuário sem recomendar compra/venda', () => {
+    const res = localRuleBasedEngine.processMessage('gastei quanto esse mês?', INITIAL_STATE);
+    assert.ok(res.title && res.title.includes('Gastos'));
+    assert.ok(res.text.includes('R$'));
+    assert.ok(res.disclaimer.includes('não é recomendação'));
+    assert.ok(Array.isArray(res.suggestedChips) && res.suggestedChips.length > 0);
+  });
+
+  it('responde sobre metas e reserva de emergência', () => {
+    const res = localRuleBasedEngine.processMessage('quanto falta para minha meta?', INITIAL_STATE);
+    assert.ok(res.title && res.title.includes('Meta'));
+    assert.ok(res.text.includes('reserva'));
+    assert.ok(res.disclaimer.includes('não é recomendação'));
+  });
+
+  it('responde sobre carteira e proventos', () => {
+    const resCarteira = localRuleBasedEngine.processMessage('resumo da minha carteira', INITIAL_STATE);
+    assert.ok(resCarteira.title && resCarteira.title.includes('Carteira'));
+    assert.ok(resCarteira.text.includes('patrimônio'));
+
+    const resDivs = localRuleBasedEngine.processMessage('quanto recebi de dividendos?', INITIAL_STATE);
+    assert.ok(resDivs.title && resDivs.title.includes('Proventos'));
+  });
+
+  it('gera relatório de diagnóstico técnico sem vazar dados pessoais ou PII', () => {
+    const diag = generateDiagnosticReport({ assetsCount: 5, transactionsCount: 12, goalsCount: 2 });
+    assert.equal(diag.appVersion, '1.0.0-local');
+    assert.ok(diag.platform.length > 0);
+    assert.equal(diag.storageStatus.assetsCount, 5);
+    assert.equal(diag.storageStatus.transactionsCount, 12);
+    assert.equal(diag.storageStatus.goalsCount, 2);
+
+    // Converte para JSON e garante que não há dados pessoais nem nomes de ativos no relatório
+    const raw = JSON.stringify(diag);
+    assert.equal(raw.includes('ITSA4'), false, 'Diagnóstico não deve conter tickers da carteira');
+    assert.equal(raw.includes('Alirio'), false, 'Diagnóstico não deve conter nome de usuário');
+  });
+});
+
+
+

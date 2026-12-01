@@ -15,7 +15,7 @@ interface StrategyDef {
   id: string;
   title: string;
   subtitle: string;
-  Icon: React.ComponentType<{ className?: string }>;
+  Icon: React.ComponentType<{ size?: number; className?: string }>;
   pillars: string[];
   linkedCalc: CalculatorId;
 }
@@ -129,27 +129,27 @@ export const StrategiesPanel: React.FC<{
               key={s.id}
               type="button"
               onClick={() => setSelectedId(s.id)}
-              className={`rounded-[20px] p-3.5 text-left border transition-all flex items-center justify-between gap-3 ${
+              className={`nilo-botao rounded-[16px] p-3.5 text-left border transition-colors flex items-center justify-between gap-3 ${
                 isSelected
-                  ? 'bg-[#033D46] text-white dark:bg-[#00B8BD] dark:text-[#022A31] border-transparent shadow-md'
-                  : 'bg-white dark:bg-[#05363F] text-[#043840] dark:text-white border-[#DCEEEF] dark:border-[#0E4A54] hover:bg-[#F4FAFA] dark:hover:bg-[#074752] shadow-[0_2px_10px_rgba(3,61,70,0.04)]'
+                  ? 'bg-petroleo text-superficie border-petroleo'
+                  : 'bg-superficie text-texto border-divisor hover:bg-superficie-suave'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
                 <span
                   className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${
                     isSelected
-                      ? 'bg-white/15 dark:bg-[#022A31]/15 text-white dark:text-[#022A31]'
-                      : 'bg-[#D2F5F7] dark:bg-[#084A56] text-[#007E89] dark:text-[#00D2D6]'
+                      ? 'bg-petroleo-medio text-dourado'
+                      : 'bg-superficie-suave text-petroleo border border-borda-sutil'
                   }`}
                 >
-                  <Icon className="w-5 h-5" />
+                  <Icon size={24} />
                 </span>
                 <div className="min-w-0">
-                  <h3 className="font-display text-sm font-extrabold truncate">{s.title}</h3>
+                  <h3 className="font-display text-sm font-bold truncate">{s.title}</h3>
                   <p
                     className={`text-xs mt-0.5 truncate ${
-                      isSelected ? 'text-white/80 dark:text-[#022A31]/80' : 'text-[#4E6F75] dark:text-[#9AC9CE]'
+                      isSelected ? 'text-superficie/80' : 'text-texto-secundario'
                     }`}
                   >
                     {s.subtitle}
@@ -157,8 +157,9 @@ export const StrategiesPanel: React.FC<{
                 </div>
               </div>
               <ChevronRight
-                className={`w-4 h-4 shrink-0 ${
-                  isSelected ? 'text-white dark:text-[#022A31]' : 'text-[#4E6F75] dark:text-[#9AC9CE]'
+                size={18}
+                className={`shrink-0 ${
+                  isSelected ? 'text-superficie' : 'text-texto-secundario'
                 }`}
               />
             </button>
@@ -166,25 +167,24 @@ export const StrategiesPanel: React.FC<{
         })}
       </div>
 
-      {/* Detalhe e Simulador da Estratégia Selecionada */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-[22px] bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+        <div className="nilo-cartao p-5 space-y-4">
           <div className="flex items-center gap-3">
-            <span className="w-10 h-10 rounded-full bg-[#D2F5F7] dark:bg-[#084A56] text-[#007E89] dark:text-[#00D2D6] flex items-center justify-center shrink-0">
-              <active.Icon className="w-5 h-5" />
+            <span className="w-11 h-11 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo flex items-center justify-center shrink-0">
+              <active.Icon size={24} />
             </span>
             <div>
-              <h3 className="font-display text-lg font-extrabold text-[#043840] dark:text-white">
+              <h3 className="font-display text-lg font-bold text-texto">
                 {active.title}
               </h3>
-              <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">{active.subtitle}</p>
+              <p className="text-xs text-texto-secundario">{active.subtitle}</p>
             </div>
           </div>
 
-          <ul className="space-y-2 text-sm text-[#102F38] dark:text-[#E4F5F6]">
+          <ul className="space-y-2 text-sm text-texto">
             {active.pillars.map((p, idx) => (
               <li key={idx} className="flex items-start gap-2">
-                <span className="font-mono-num text-xs font-extrabold text-[#007E89] dark:text-[#00D2D6] mt-0.5">
+                <span className="nilo-numero text-xs font-bold text-acao mt-0.5">
                   0{idx + 1}.
                 </span>
                 <span>{p}</span>
@@ -195,28 +195,28 @@ export const StrategiesPanel: React.FC<{
           <button
             type="button"
             onClick={() => onOpenCalculator(active.linkedCalc)}
-            className="w-full sm:w-auto min-h-[48px] sm:min-h-[44px] px-4 py-2 rounded-xl bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] text-xs font-bold transition-opacity hover:opacity-95"
+            className="nilo-botao w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold transition-colors"
           >
             Abrir calculadora vinculada
           </button>
         </div>
 
-        <div className="rounded-[22px] bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
-          <h3 className="font-display text-base font-extrabold text-[#043840] dark:text-white">
+        <div className="nilo-cartao p-5 space-y-4">
+          <h3 className="font-display text-base font-bold text-texto">
             Simulador de Cenário Estratégico (Retorno Real Estimado)
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="text-xs font-semibold space-y-1">
+            <label className="text-xs font-semibold text-texto space-y-1">
               <span>Aporte mensal (R$)</span>
               <input
                 type="number"
                 min={50}
                 value={simAporte}
                 onChange={(e) => setSimAporte(Math.max(0, Number(e.target.value) || 0))}
-                className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#F4FAFA] dark:bg-[#032930] border border-[#DCEEEF] dark:border-[#0E4A54] tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto nilo-numero"
               />
             </label>
-            <label className="text-xs font-semibold space-y-1">
+            <label className="text-xs font-semibold text-texto space-y-1">
               <span>% Renda / % Cresc.</span>
               <input
                 type="range"
@@ -224,13 +224,13 @@ export const StrategiesPanel: React.FC<{
                 max={100}
                 value={simPctDividendos}
                 onChange={(e) => setSimPctDividendos(Number(e.target.value))}
-                className="w-full accent-[#007E89] mt-2"
+                className="w-full accent-acao mt-2"
               />
-              <span className="block text-[11px] text-[#4E6F75] dark:text-[#9AC9CE] tabular-nums">
+              <span className="block text-[11px] text-texto-secundario nilo-numero">
                 {simPctDividendos}% Renda · {100 - simPctDividendos}% Cresc.
               </span>
             </label>
-            <label className="text-xs font-semibold space-y-1">
+            <label className="text-xs font-semibold text-texto space-y-1">
               <span>Horizonte (anos)</span>
               <input
                 type="number"
@@ -238,28 +238,28 @@ export const StrategiesPanel: React.FC<{
                 max={40}
                 value={simYears}
                 onChange={(e) => setSimYears(Math.max(1, Math.min(40, Number(e.target.value) || 1)))}
-                className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#F4FAFA] dark:bg-[#032930] border border-[#DCEEEF] dark:border-[#0E4A54] tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto nilo-numero"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-xl bg-[#F4FAFA] dark:bg-[#032930] border border-[#DCEEEF] dark:border-[#0E4A54] p-3.5">
-              <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
+            <div className="rounded-xl bg-fundo border border-divisor p-3.5">
+              <p className="text-xs text-texto-secundario">
                 Patrimônio projetado em {simYears} anos
               </p>
-              <p className="font-display text-lg font-extrabold text-[#043840] dark:text-white tabular-nums mt-0.5">
+              <p className="font-display text-lg font-bold text-texto nilo-numero mt-0.5">
                 {formatBRL(projDivBal + projGrowthBal, hideValues)}
               </p>
             </div>
-            <div className="rounded-xl bg-[#F4FAFA] dark:bg-[#032930] border border-[#DCEEEF] dark:border-[#0E4A54] p-3.5">
-              <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
+            <div className="rounded-xl bg-superficie-suave border border-borda-sutil p-3.5">
+              <p className="text-xs text-texto-secundario">
                 Renda passiva estimada do bloco Renda
               </p>
-              <p className="font-display text-lg font-extrabold text-[#007E89] dark:text-[#00D2D6] tabular-nums mt-0.5">
+              <p className="font-display text-lg font-bold text-petroleo nilo-numero mt-0.5">
                 {formatBRL(estMonthlyIncome, hideValues)}/mês
               </p>
-              <p className="text-[11px] text-[#4E6F75] dark:text-[#9AC9CE] mt-0.5">
+              <p className="text-[11px] text-texto-secundario mt-0.5">
                 Projeção educativa com premissas reais ({formatNumber(6.2, 1)}% e {formatNumber(7.8, 1)}% a.a.).
               </p>
             </div>

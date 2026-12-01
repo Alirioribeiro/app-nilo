@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Award,
   Bell,
@@ -11,11 +11,12 @@ import {
   Coins,
   Compass,
   Download,
+  Eye,
+  EyeOff,
   Glasses,
   HardHat,
   HelpCircle,
   LogIn,
-  Moon,
   PiggyBank,
   Plus,
   Receipt,
@@ -28,7 +29,6 @@ import {
   ShoppingBag,
   Sliders,
   Sparkles,
-  Sun,
   Trash2,
   TrendingUp,
   Upload,
@@ -36,21 +36,23 @@ import {
   Wallet,
   Watch,
 } from 'lucide-react';
+import { FEATURES } from '../config/features';
 import { STORE_CATALOG } from '../data/initialState';
 import {
+  AvatarCharacterId,
   EquippedAvatar,
   MainTab,
   NiloAppState,
   OtherAssetItem,
   StoreItem,
-  ThemeMode,
   UserProfile,
 } from '../types/nilo';
 import { formatBRL, getLevelInfo } from '../utils/finance';
 import { Avatar3DViewer } from './Avatar3DViewer';
-import { AvatarPortrait, AvatarItemThumbnail, NiloMascotLogo } from './AvatarPortrait';
-import { AVATAR_LAYERS, hasAvatarArt } from '../data/avatarAssets';
-import { PWAInstallCard } from './PWAInstallButton';
+import { AvatarPortrait } from './AvatarPortrait';
+import { PWAInstallCard, useOnlineStatus } from './PWAInstallButton';
+import { HelpView } from './HelpView';
+import { CLOUD_ENABLED } from '../services/cloud';
 
 export type MenuSubView =
   | 'hub'
@@ -68,12 +70,12 @@ interface MenuViewProps {
   onChangeSubView: (v: MenuSubView) => void;
   onNavigateTab: (tab: MainTab, sub?: string) => void;
   onOpenNotifications: () => void;
-  onOpenAssistant: () => void;
+  onToggleHideValues?: () => void;
+  onOpenAssistant?: () => void;
   onBuyStoreItem: (item: StoreItem) => { ok: boolean; message: string };
   onEquipItem: (item: StoreItem) => void;
   onUpdateAvatarSettings: (patch: Partial<EquippedAvatar>) => void;
   onUpdateProfile: (profile: UserProfile) => void;
-  onSetTheme: (theme: ThemeMode) => void;
   onAddOtherAsset: (item: Omit<OtherAssetItem, 'id'>) => void;
   onDeleteOtherAsset: (id: string) => void;
   onExportBackup: () => void;
@@ -82,22 +84,21 @@ interface MenuViewProps {
   authUser: { uid: string; email: string; displayName: string } | null;
   authError: string;
   onOpenAuth?: () => void;
-  onSignInGoogle: () => Promise<void>;
-  onSignOutGoogle: () => Promise<void>;
+  onSignOutLocal?: () => Promise<void>;
 }
 
 const ITEM_SWATCH_COLORS: Record<string, string> = {
   roupa_moletom_turquesa: '#007E89',
-  roupa_terno_petroleo: '#033038',
-  roupa_camiseta_b3: '#E4F5F6',
-  roupa_jaqueta_estrategista: '#4E3728',
-  acessorio_oculos_classico: '#1C2E36',
-  acessorio_relogio_dourado: '#E8A82C',
-  acessorio_mochila_explorador: '#D97B29',
+  roupa_terno_petroleo: '#03454F',
+  roupa_camiseta_b3: '#E2EFEB',
+  roupa_jaqueta_estrategista: '#7D5E13',
+  acessorio_oculos_classico: '#0B2E33',
+  acessorio_relogio_dourado: '#C9A24A',
+  acessorio_mochila_explorador: '#005F68',
   acessorio_chapeu_mestre: '#00B8BD',
   cenario_turquesa_nilo: '#03454F',
-  cenario_escritorio_paulista: '#0A5368',
-  cenario_biblioteca_valor: '#13464A',
+  cenario_escritorio_paulista: '#005F68',
+  cenario_biblioteca_valor: '#007E89',
 };
 
 export const MenuView: React.FC<MenuViewProps> = ({
@@ -106,12 +107,12 @@ export const MenuView: React.FC<MenuViewProps> = ({
   onChangeSubView,
   onNavigateTab,
   onOpenNotifications,
+  onToggleHideValues,
   onOpenAssistant,
   onBuyStoreItem,
   onEquipItem,
   onUpdateAvatarSettings,
   onUpdateProfile,
-  onSetTheme,
   onAddOtherAsset,
   onDeleteOtherAsset,
   onExportBackup,
@@ -120,28 +121,32 @@ export const MenuView: React.FC<MenuViewProps> = ({
   authUser,
   authError,
   onOpenAuth,
-  onSignInGoogle,
-  onSignOutGoogle,
+  onSignOutLocal,
 }) => {
+  const online = useOnlineStatus();
   const [storeFilter, setStoreFilter] = useState<'todos' | StoreItem['category']>('todos');
   const [storeFeedback, setStoreFeedback] = useState('');
   const [celebrating, setCelebrating] = useState(false);
-  const celebrateTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(celebrateTimer.current), []);
-  const [tryOn, setTryOn] = useState<{ id: string; sequence: number } | null>(null);
   const [avatarTab, setAvatarTab] = useState<'roupa' | 'acessorio' | 'cenario' | 'avatar'>('roupa');
 
-  // Outros bens form
   const [otherName, setOtherName] = useState('');
   const [otherCat, setOtherCat] = useState('Liquidez / Caixa');
   const [otherVal, setOtherVal] = useState('');
 
-  // Profile & Backup state
   const [profileDraft, setProfileDraft] = useState<UserProfile>(state.profile);
   const [profileMsg, setProfileMsg] = useState('');
   const [backupMsg, setBackupMsg] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const effectiveSubView: MenuSubView =
+    subView === 'avatar' && !FEATURES.extraAvatars
+      ? 'hub'
+      : subView === 'loja' && !FEATURES.store
+      ? 'hub'
+      : subView === 'conquistas' && !FEATURES.xpGamification
+      ? 'hub'
+      : subView;
 
   const levelInfo = getLevelInfo(state.gamification.xp);
 
@@ -154,7 +159,6 @@ export const MenuView: React.FC<MenuViewProps> = ({
   };
 
   const handleStoreAction = (item: StoreItem) => {
-    if (item.category === 'avatar' && item.characterId && !hasAvatarArt(item.characterId)) return;
     const unlocked = state.gamification.unlockedItems.includes(item.id) || item.price === 0;
     if (unlocked) {
       if (item.category !== 'medalha') {
@@ -167,9 +171,9 @@ export const MenuView: React.FC<MenuViewProps> = ({
     setStoreFeedback(res.message);
   };
 
-  if (subView === 'avatar') {
+  if (FEATURES.extraAvatars && effectiveSubView === 'avatar') {
     const activeCharacter = STORE_CATALOG.find(
-      (i) => i.category === 'avatar' && i.characterId === state.avatar.characterId && hasAvatarArt(i.characterId)
+      (i) => i.category === 'avatar' && i.characterId === state.avatar.characterId
     );
     const unlockedForTab = STORE_CATALOG.filter(
       (i) =>
@@ -178,104 +182,109 @@ export const MenuView: React.FC<MenuViewProps> = ({
     );
 
     const renderWardrobeIcon = (item: StoreItem) => {
-      if (item.category === 'roupa') return <Shirt className="w-5 h-5 text-white" />;
+      if (item.category === 'roupa') return <Shirt size={20} className="text-superficie" />;
       if (item.category === 'acessorio') {
-        if (item.id === 'acessorio_relogio_dourado') return <Watch className="w-5 h-5 text-white" />;
-        if (item.id === 'acessorio_mochila_explorador') return <Compass className="w-5 h-5 text-white" />;
-        if (item.id === 'acessorio_chapeu_mestre') return <HardHat className="w-5 h-5 text-white" />;
-        return <Glasses className="w-5 h-5 text-white" />;
+        if (item.id === 'acessorio_relogio_dourado') return <Watch size={20} className="text-superficie" />;
+        if (item.id === 'acessorio_mochila_explorador') return <Compass size={20} className="text-superficie" />;
+        if (item.id === 'acessorio_chapeu_mestre') return <HardHat size={20} className="text-superficie" />;
+        return <Glasses size={20} className="text-superficie" />;
       }
-      if (item.id === 'cenario_escritorio_paulista') return <Building2 className="w-5 h-5 text-white" />;
-      if (item.id === 'cenario_biblioteca_valor') return <BookOpen className="w-5 h-5 text-white" />;
-      return <Sparkles className="w-5 h-5 text-white" />;
+      if (item.id === 'cenario_escritorio_paulista') return <Building2 size={20} className="text-superficie" />;
+      if (item.id === 'cenario_biblioteca_valor') return <BookOpen size={20} className="text-superficie" />;
+      return <Sparkles size={20} className="text-superficie" />;
     };
 
     return (
-      <div className="space-y-3">
-        {/* Estúdio do Avatar coeso com tema claro/escuro */}
-        <div className="rounded-[24px] bg-white dark:bg-[#052E36] text-[#03454F] dark:text-white p-3.5 sm:p-4 border border-[#E2EFF0] dark:border-[#0E4A54] space-y-3">
-          <div className="rounded-2xl overflow-hidden">
-            <Avatar3DViewer
-              avatar={state.avatar}
-              celebrating={celebrating}
-              heightClass="h-44 sm:h-48"
-              onTriggerCelebrate={() => {
-                if (!state.avatar.animationsEnabled) return;
-                window.clearTimeout(celebrateTimer.current);
-                setCelebrating(true);
-                celebrateTimer.current = window.setTimeout(() => setCelebrating(false), 950);
-              }}
-            />
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-petroleo leading-tight">
+              Meu Avatar
+            </h1>
+            <p className="text-xs text-texto-secundario">
+              Personalize roupas, acessórios e cenários do seu companheiro.
+            </p>
           </div>
+          {FEATURES.store && (
+            <button
+              type="button"
+              onClick={() => onChangeSubView('loja')}
+              className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold flex items-center gap-1.5 shrink-0"
+            >
+              <ShoppingBag size={18} />
+              <span>Loja</span>
+            </button>
+          )}
+        </div>
+
+        <div className="nilo-cartao p-4 space-y-4">
+          <Avatar3DViewer
+            avatar={state.avatar}
+            celebrating={celebrating}
+            heightClass="h-52 sm:h-56"
+            onTriggerCelebrate={() => {
+              setCelebrating(true);
+              setTimeout(() => setCelebrating(false), 1200);
+            }}
+            unlockedCharacters={
+              STORE_CATALOG.filter(
+                (i) =>
+                  i.category === 'avatar' &&
+                  (i.price === 0 || state.gamification.unlockedItems.includes(i.id))
+              )
+                .map((i) => i.characterId!)
+                .filter(Boolean) as AvatarCharacterId[]
+            }
+            onSelectCharacter={(charId) => {
+              const foundItem = STORE_CATALOG.find(
+                (i) => i.category === 'avatar' && i.characterId === charId
+              );
+              if (
+                foundItem &&
+                (foundItem.price === 0 || state.gamification.unlockedItems.includes(foundItem.id))
+              ) {
+                onEquipItem(foundItem);
+              } else {
+                onUpdateAvatarSettings({ characterId: charId });
+              }
+            }}
+            coins={state.gamification.coins}
+            unlockedItems={state.gamification.unlockedItems}
+          />
 
           <div className="text-center space-y-0.5">
-            <h2 className="font-display text-xl font-extrabold tracking-tight text-[#03454F] dark:text-white">
+            <h2 className="font-display text-xl font-bold text-texto">
               {activeCharacter?.name.replace(' (Padrão)', '') ?? 'Nilo'}
             </h2>
-            <p className="text-xs font-semibold text-[#007E89] dark:text-[#9DE2E8] tabular-nums">
+            <p className="text-xs font-semibold text-acao nilo-numero">
               Nível {levelInfo.level} · {state.gamification.xp} XP · {state.gamification.coins} moedas
             </p>
           </div>
 
-          {/* Controles rápidos de exibição */}
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateAvatarSettings({
-                  animationsEnabled: !state.avatar.animationsEnabled,
-                })
-              }
-              className="min-h-[48px] sm:min-h-[38px] px-3.5 py-1.5 rounded-full bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] hover:bg-[#E4F5F6] dark:hover:bg-[#083842] text-xs font-semibold"
-            >
-              Animações: {state.avatar.animationsEnabled ? 'Ativas' : 'Pausadas'}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateAvatarSettings({ showOnHome: !state.avatar.showOnHome })
-              }
-              className="min-h-[48px] sm:min-h-[38px] px-3.5 py-1.5 rounded-full bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] hover:bg-[#E4F5F6] dark:hover:bg-[#083842] text-xs font-semibold"
-            >
-              Início: {state.avatar.showOnHome ? 'Visível' : 'Oculto'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeSubView('loja')}
-              className="min-h-[48px] sm:min-h-[38px] px-4 py-1.5 rounded-full bg-[#007E89] dark:bg-[#00B8BD] text-white dark:text-[#022A31] text-xs font-extrabold flex items-center gap-1"
-            >
-              <ShoppingBag className="w-3.5 h-3.5" />
-              Loja de Avatares
-            </button>
-          </div>
-
-          {/* Segmented Bar: Roupas | Acessórios | Cenários | Personagens */}
-          <div className="p-1 rounded-full bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] grid grid-cols-4 items-center gap-1">
+          <div className="p-1 rounded-full bg-fundo border border-divisor flex items-center gap-1 overflow-x-auto no-scrollbar">
             {(
               [
-                ['roupa', 'Roupas', 'Roupas'],
-                ['acessorio', 'Acessórios', 'Acessór.'],
-                ['cenario', 'Cenários', 'Cenários'],
-                ['avatar', 'Personagens', 'Avatares'],
+                ['roupa', 'Roupas'],
+                ['acessorio', 'Acessórios'],
+                ['cenario', 'Cenários'],
+                ['avatar', 'Personagens'],
               ] as const
-            ).map(([cat, label, shortLabel]) => (
+            ).map(([cat, label]) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setAvatarTab(cat)}
-                className={`min-h-[48px] sm:min-h-[38px] px-1 sm:px-2 py-1.5 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap truncate transition-all ${
+                className={`nilo-botao min-h-[44px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                   avatarTab === cat
-                    ? 'bg-[#007E89] dark:bg-[#00B8BD] text-white dark:text-[#022A31]'
-                    : 'text-[#4E6F75] dark:text-[#DCF5F7] hover:bg-white/70 dark:hover:bg-white/10'
+                    ? 'bg-petroleo text-superficie'
+                    : 'text-texto-secundario hover:bg-superficie'
                 }`}
               >
-                <span className="sm:hidden">{shortLabel}</span>
-                <span className="hidden sm:inline">{label}</span>
+                {label}
               </button>
             ))}
           </div>
 
-          {/* Cards visuais inferiores estilo guarda-roupa */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {unlockedForTab.map((item) => {
               const eq = isEquipped(item);
@@ -285,35 +294,32 @@ export const MenuView: React.FC<MenuViewProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onEquipItem(item)}
-                  disabled={item.category === 'avatar' && !!item.characterId && !hasAvatarArt(item.characterId)}
-                  className={`rounded-2xl p-2.5 border text-left transition-all flex flex-col items-center gap-1.5 ${
+                  className={`nilo-botao rounded-[16px] p-3 border text-center transition-colors flex flex-col items-center justify-between gap-2 ${
                     eq
-                      ? 'bg-[#D2F5F7] dark:bg-[#084A56] border-[#007E89] dark:border-[#00D2D6] shadow-xs'
-                      : 'bg-[#EEF6F7] dark:bg-[#03262D] border-[#E2EFF0] dark:border-[#0E4A54] hover:border-[#00B8BD]/50'
+                      ? 'bg-superficie-suave border-petroleo'
+                      : 'bg-fundo border-divisor hover:border-acao/50'
                   }`}
                 >
                   {item.category === 'avatar' && item.characterId ? (
-                    <AvatarPortrait
-                      avatar={{ ...state.avatar, characterId: item.characterId }}
-                      size="sm"
-                    />
+                    <AvatarPortrait mood="feliz" size={48} alt={item.name} />
                   ) : (
-                    <div
-                      className="relative w-11 h-11 rounded-xl border border-[#E2EFF0] dark:border-white/25 flex items-center justify-center shadow-inner"
-                      style={{ backgroundColor: swatch }}
-                    >
-                      {AVATAR_LAYERS[item.id] ? <AvatarItemThumbnail itemId={item.id} /> : renderWardrobeIcon(item)}
+                    <div className="relative pt-1 pr-1">
+                      <div
+                        className="w-12 h-12 rounded-xl border border-divisor flex items-center justify-center"
+                        style={{ backgroundColor: swatch }}
+                      >
+                        {renderWardrobeIcon(item)}
+                      </div>
                       {eq && (
-                        <span className="absolute -right-1.5 -top-1.5 w-4 h-4 rounded-full bg-[#033D46] dark:bg-[#00D2D6] text-white dark:text-[#02242A] flex items-center justify-center shadow">
-                          <Check className="w-3 h-3 stroke-[3]" />
+                        <span className="absolute right-0 top-0 w-5 h-5 rounded-full bg-petroleo text-superficie flex items-center justify-center">
+                          <Check size={12} />
                         </span>
                       )}
                     </div>
                   )}
-                  <span className="text-[11px] font-bold text-center text-[#043840] dark:text-white leading-tight line-clamp-2">
+                  <span className="text-[11px] font-bold text-center text-texto leading-tight line-clamp-2 w-full">
                     {item.name}
                   </span>
-                  {item.characterId && !hasAvatarArt(item.characterId) && <span className="text-[10px]">Arte em preparação</span>}
                 </button>
               );
             })}
@@ -323,22 +329,22 @@ export const MenuView: React.FC<MenuViewProps> = ({
     );
   }
 
-  if (subView === 'loja') {
+  if (FEATURES.store && effectiveSubView === 'loja') {
     const items = STORE_CATALOG.filter(
       (i) => storeFilter === 'todos' || i.category === storeFilter
     );
     return (
       <div className="space-y-4">
-        <div className="rounded-[24px] bg-white dark:bg-[#052E36] text-[#043840] dark:text-white p-5 flex flex-wrap items-center justify-between gap-4 border border-[#E2EFF0] dark:border-[#0E4A54] shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+        <div className="nilo-cartao p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="font-display text-xl font-extrabold">Loja de Avatares</h2>
-            <p className="text-xs text-[#4E6F75] dark:text-[#9DE2E8]">
-              Desbloqueie novos personagens e itens cosméticos com suas moedas.
+            <h2 className="font-display text-xl font-bold text-texto">Loja de Avatares</h2>
+            <p className="text-xs text-texto-secundario">
+              Desbloqueie itens com suas moedas educativas.
             </p>
           </div>
-          <div className="rounded-full bg-[#D2F5F7] dark:bg-[#084A56] border border-[#E2EFF0] dark:border-[#0E4A54] px-4 py-2 flex items-center gap-2 tabular-nums">
-            <Coins className="w-5 h-5 text-[#D99B26]" />
-            <span className="font-display text-lg font-extrabold text-[#033D46] dark:text-[#F6C85F]">
+          <div className="rounded-full bg-superficie-suave border border-borda-sutil px-4 py-2 flex items-center gap-2 nilo-numero">
+            <Coins size={20} className="text-dourado-texto" />
+            <span className="font-display text-lg font-bold text-petroleo">
               {state.gamification.coins}
             </span>
           </div>
@@ -359,10 +365,10 @@ export const MenuView: React.FC<MenuViewProps> = ({
               key={id}
               type="button"
               onClick={() => setStoreFilter(id)}
-              className={`min-h-[48px] sm:min-h-[40px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+              className={`nilo-botao min-h-[44px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                 storeFilter === id
-                  ? 'bg-[#033D46] dark:bg-[#00B8BD] text-white dark:text-[#022A31] shadow-xs'
-                  : 'bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] text-[#4E6F75] dark:text-[#E4F5F6]'
+                  ? 'bg-petroleo text-superficie'
+                  : 'bg-superficie border border-divisor text-texto-secundario'
               }`}
             >
               {label}
@@ -371,12 +377,11 @@ export const MenuView: React.FC<MenuViewProps> = ({
         </div>
 
         {storeFeedback && (
-          <div className="rounded-xl bg-[#D2F5F7] dark:bg-[#084A56] px-4 py-2.5 text-xs font-bold text-[#043840] dark:text-white">
+          <div className="rounded-xl bg-superficie-suave border border-borda-sutil px-4 py-2.5 text-xs font-bold text-petroleo">
             {storeFeedback}
           </div>
         )}
 
-        {/* Showcase cards em 2 colunas no mobile / 3 colunas no desktop igual à Loja de Avatares da foto */}
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
           {items.map((item) => {
             const unlocked =
@@ -384,82 +389,61 @@ export const MenuView: React.FC<MenuViewProps> = ({
             const equipped = isEquipped(item);
             const canAfford = state.gamification.coins >= item.price;
 
-            const available = !item.characterId || hasAvatarArt(item.characterId);
-            const testing = tryOn?.id === item.id;
-            const previewAvatar: EquippedAvatar = {
-              ...state.avatar,
-              ...(item.characterId ? { characterId: item.characterId } : {}),
-              ...(item.category === 'roupa' ? { outfitId: item.id } : {}),
-              ...(item.category === 'acessorio' ? { accessoryId: item.id } : {}),
-              ...(item.category === 'cenario' ? { scenarioId: item.id } : {}),
-            };
             return (
-              <article
+              <button
                 key={item.id}
-                className={`rounded-[24px] bg-white dark:bg-[#052E36] text-[#043840] dark:text-white p-3.5 border text-center flex flex-col items-center justify-between gap-3 transition-all active:scale-[0.98] shadow-[0_2px_10px_rgba(3,61,70,0.04)] ${
-                  equipped
-                    ? 'border-[#007E89] dark:border-[#00D2D6] ring-2 ring-[#00B8BD]/30'
-                    : 'border-[#E2EFF0] dark:border-[#0E4A54] hover:border-[#00B8BD]/60'
+                type="button"
+                onClick={() => handleStoreAction(item)}
+                className={`nilo-cartao nilo-botao p-3.5 border text-center flex flex-col items-center justify-between gap-3 transition-colors ${
+                  equipped ? 'border-petroleo bg-superficie-suave' : 'border-divisor'
                 }`}
               >
                 <div className="w-full flex flex-col items-center gap-2">
                   {item.category === 'avatar' && item.characterId ? (
-                    <div className="w-full flex justify-center">
-                      <AvatarPortrait
-                        key={testing ? tryOn?.sequence : 0}
-                        avatar={previewAvatar}
-                        size="md"
-                        preview
-                      />
-                    </div>
+                    <AvatarPortrait mood="feliz" size={56} alt={item.name} />
                   ) : (
                     <div
-                      className="w-20 h-20 rounded-2xl border border-[#E2EFF0] dark:border-[#00D2D6]/30 flex items-center justify-center shadow-inner"
+                      className="w-20 h-20 rounded-2xl border border-divisor flex items-center justify-center"
                       style={{
-                        backgroundColor: ITEM_SWATCH_COLORS[item.id] ?? '#03505C',
+                        backgroundColor: ITEM_SWATCH_COLORS[item.id] ?? '#03454F',
                       }}
                     >
-                      {AVATAR_LAYERS[item.id] ? <AvatarItemThumbnail itemId={item.id} /> : <ShoppingBag className="w-8 h-8 text-white" />}
+                      <ShoppingBag size={28} className="text-superficie" />
                     </div>
                   )}
 
                   <div>
-                    <h3 className="font-display text-sm font-extrabold text-[#043840] dark:text-white leading-tight">
+                    <h3 className="font-display text-sm font-bold text-texto leading-tight line-clamp-2">
                       {item.name}
                     </h3>
-                    <p className="text-[11px] text-[#4E6F75] dark:text-[#9DE2E8]/85 mt-0.5 line-clamp-2">
+                    <p className="text-[11px] text-texto-secundario mt-0.5 line-clamp-2">
                       {item.description}
                     </p>
                   </div>
                 </div>
 
-                {!available && <p className="text-[11px] font-semibold text-[#4E6F75] dark:text-[#9DE2E8]">Arte em preparação · prévia da coruja</p>}
-                {AVATAR_LAYERS[item.id]?.provisional && <p className="text-[11px] text-[#4E6F75] dark:text-[#9DE2E8]">Arte provisória{item.category === 'roupa' ? ' · variação de cor do moletom' : ''}</p>}
-                {item.category !== 'medalha' && <button type="button" disabled={!available} onClick={() => setTryOn(previous => ({ id: item.id, sequence: (previous?.sequence ?? 0) + 1 }))} className="w-full min-h-[40px] rounded-xl border border-[#007E89] text-[#007E89] dark:text-[#9DE2E8] text-xs font-bold disabled:opacity-50">Experimentar</button>}
-                {testing && !item.characterId && item.category !== 'medalha' && <div className="w-full"><Avatar3DViewer key={tryOn?.sequence} avatar={previewAvatar} heightClass="h-36" compact celebrating /><p className="text-[10px] mt-1">Apenas prévia · não altera seus itens</p></div>}
-                <button type="button" disabled={!available || (equipped || (unlocked && item.category === 'medalha'))} onClick={() => handleStoreAction(item)} className="min-h-[40px] w-full flex justify-center items-center rounded-xl focus-visible:ring-2 focus-visible:ring-[#00B8BD] disabled:opacity-60" aria-label={`${unlocked ? 'Equipar' : 'Comprar'} ${item.name}`}>
                 {equipped ? (
-                  <span className="w-8 h-8 rounded-full bg-emerald-500 text-white dark:text-[#02242A] flex items-center justify-center shadow-sm">
-                    <Check className="w-4 h-4 stroke-[3]" />
+                  <span className="min-h-[34px] px-3 rounded-full bg-positivo text-superficie text-xs font-bold inline-flex items-center gap-1">
+                    <Check size={14} />
+                    Equipado
                   </span>
                 ) : unlocked ? (
-                  <span className="min-h-[34px] px-4 py-1.5 rounded-full bg-[#D2F5F7] dark:bg-[#00D2D6] text-[#033D46] dark:text-[#023842] text-xs font-extrabold inline-flex items-center justify-center">
+                  <span className="min-h-[34px] px-4 py-1.5 rounded-full bg-superficie-suave text-petroleo text-xs font-bold inline-flex items-center justify-center">
                     {item.category === 'medalha' ? 'Desbloqueada' : 'Equipar'}
                   </span>
                 ) : (
                   <span
-                    className={`min-h-[34px] px-3.5 py-1 rounded-full text-xs font-extrabold inline-flex items-center gap-1.5 tabular-nums ${
+                    className={`min-h-[34px] px-3.5 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1.5 nilo-numero ${
                       canAfford
-                        ? 'bg-[#F6C85F] text-[#02242A]'
-                        : 'bg-[#EEF6F7] dark:bg-white/10 text-[#4E6F75] dark:text-[#9DE2E8]'
+                        ? 'bg-dourado text-texto'
+                        : 'bg-fundo text-texto-secundario'
                     }`}
                   >
-                    <Coins className="w-3.5 h-3.5" />
+                    <Coins size={14} />
                     {item.price}
                   </span>
                 )}
-                </button>
-              </article>
+              </button>
             );
           })}
         </div>
@@ -467,28 +451,28 @@ export const MenuView: React.FC<MenuViewProps> = ({
     );
   }
 
-  if (subView === 'conquistas') {
+  if (FEATURES.xpGamification && effectiveSubView === 'conquistas') {
     return (
-      <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4">
-        <h2 className="font-display text-lg font-extrabold text-[#03454F] dark:text-white">
+      <div className="nilo-cartao p-5 space-y-4">
+        <h2 className="font-display text-lg font-bold text-petroleo">
           Minhas Conquistas e Marcos
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-2xl bg-[#EEF6F7] dark:bg-[#03262D] p-4">
-            <p className="text-xs text-[#47636B] dark:text-[#9AC9CE]">Nível atual</p>
-            <p className="font-display text-xl font-extrabold text-[#03454F] dark:text-white mt-1">
+          <div className="rounded-2xl bg-fundo border border-divisor p-4">
+            <p className="text-xs text-texto-secundario">Nível atual</p>
+            <p className="font-display text-xl font-bold text-petroleo mt-1">
               {levelInfo.level} · {levelInfo.title}
             </p>
           </div>
-          <div className="rounded-2xl bg-[#EEF6F7] dark:bg-[#03262D] p-4">
-            <p className="text-xs text-[#47636B] dark:text-[#9AC9CE]">Aulas concluídas</p>
-            <p className="font-display text-xl font-extrabold text-[#03454F] dark:text-white mt-1 tabular-nums">
+          <div className="rounded-2xl bg-fundo border border-divisor p-4">
+            <p className="text-xs text-texto-secundario">Aulas concluídas</p>
+            <p className="font-display text-xl font-bold text-petroleo mt-1 nilo-numero">
               {state.gamification.completedLessons.length}
             </p>
           </div>
-          <div className="rounded-2xl bg-[#EEF6F7] dark:bg-[#03262D] p-4">
-            <p className="text-xs text-[#47636B] dark:text-[#9AC9CE]">Itens desbloqueados</p>
-            <p className="font-display text-xl font-extrabold text-[#03454F] dark:text-white mt-1 tabular-nums">
+          <div className="rounded-2xl bg-fundo border border-divisor p-4">
+            <p className="text-xs text-texto-secundario">Itens desbloqueados</p>
+            <p className="font-display text-xl font-bold text-petroleo mt-1 nilo-numero">
               {state.gamification.unlockedItems.length}
             </p>
           </div>
@@ -497,7 +481,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
     );
   }
 
-  if (subView === 'outros_bens') {
+  if (effectiveSubView === 'outros_bens') {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <form
@@ -514,9 +498,9 @@ export const MenuView: React.FC<MenuViewProps> = ({
             setOtherName('');
             setOtherVal('');
           }}
-          className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3 h-fit"
+          className="nilo-cartao p-5 space-y-3 h-fit"
         >
-          <h2 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
+          <h2 className="font-display text-base font-bold text-petroleo">
             Cadastrar outro bem ou reserva
           </h2>
           <input
@@ -525,12 +509,12 @@ export const MenuView: React.FC<MenuViewProps> = ({
             placeholder="Ex.: Tesouro Direto, Imóvel, Caixa..."
             value={otherName}
             onChange={(e) => setOtherName(e.target.value)}
-            className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs"
+            className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto"
           />
           <select
             value={otherCat}
             onChange={(e) => setOtherCat(e.target.value)}
-            className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs"
+            className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto"
           >
             <option value="Liquidez / Caixa">Liquidez / Caixa</option>
             <option value="Imóveis">Imóveis</option>
@@ -545,52 +529,61 @@ export const MenuView: React.FC<MenuViewProps> = ({
             placeholder="Valor estimado (R$)"
             value={otherVal}
             onChange={(e) => setOtherVal(e.target.value)}
-            className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs tabular-nums"
+            className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto nilo-numero"
           />
           <button
             type="submit"
-            className="w-full min-h-[48px] sm:min-h-[44px] rounded-xl bg-gradient-to-r from-[#007E89] to-[#00B8BD] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+            className="nilo-botao w-full min-h-[44px] rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
           >
-            <Plus className="w-4 h-4" />
-            Adicionar ao patrimônio
+            <Plus size={18} />
+            <span>Adicionar ao patrimônio</span>
           </button>
         </form>
 
-        <div className="lg:col-span-2 rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3">
-          <h2 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
+        <div className="lg:col-span-2 nilo-cartao p-5 space-y-3">
+          <h2 className="font-display text-base font-bold text-petroleo">
             Outros bens registrados
           </h2>
-          <ul className="divide-y divide-[#007E89]/10">
-            {state.otherAssets.map((oa) => (
-              <li key={oa.id} className="py-3 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-bold text-[#03454F] dark:text-white">{oa.name}</p>
-                  <p className="text-xs text-[#47636B] dark:text-[#9AC9CE]">
-                    {oa.category} · Atualizado {oa.updatedAt}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-display text-sm font-extrabold tabular-nums">
-                    {formatBRL(oa.estimatedValue, state.hideValues)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteOtherAsset(oa.id)}
-                    className="min-w-[48px] min-h-[48px] sm:min-w-[38px] sm:min-h-[38px] flex items-center justify-center rounded-xl text-rose-600 hover:bg-rose-500/10"
-                    aria-label={`Excluir ${oa.name}`}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          {state.otherAssets.length === 0 ? (
+            <div className="py-6 flex flex-col items-center gap-2 text-center">
+              <AvatarPortrait mood="analitico" size={44} alt="Nenhum bem extra" />
+              <p className="text-xs text-texto-secundario">
+                Nenhum bem adicional cadastrado até o momento.
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-divisor">
+              {state.otherAssets.map((oa) => (
+                <li key={oa.id} className="py-3 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-texto">{oa.name}</p>
+                    <p className="text-xs text-texto-secundario">
+                      {oa.category} · Atualizado {oa.updatedAt}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-sm font-bold text-petroleo nilo-numero">
+                      {formatBRL(oa.estimatedValue, state.hideValues)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteOtherAsset(oa.id)}
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-negativo hover:bg-fundo"
+                      aria-label={`Excluir ${oa.name}`}
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     );
   }
 
-  if (subView === 'configuracoes') {
+  if (effectiveSubView === 'configuracoes') {
     return (
       <div className="space-y-4">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -601,12 +594,12 @@ export const MenuView: React.FC<MenuViewProps> = ({
               setProfileMsg('Perfil e preferências salvos.');
               setTimeout(() => setProfileMsg(''), 3000);
             }}
-            className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3"
+            className="nilo-cartao p-5 space-y-3"
           >
-            <h2 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
+            <h2 className="font-display text-base font-bold text-petroleo">
               Perfil do Investidor
             </h2>
-            <label className="block text-xs font-semibold space-y-1">
+            <label className="block text-xs font-semibold text-texto space-y-1">
               <span>Nome exibido</span>
               <input
                 type="text"
@@ -615,10 +608,10 @@ export const MenuView: React.FC<MenuViewProps> = ({
                 onChange={(e) =>
                   setProfileDraft({ ...profileDraft, name: e.target.value })
                 }
-                className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54]"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto"
               />
             </label>
-            <label className="block text-xs font-semibold space-y-1">
+            <label className="block text-xs font-semibold text-texto space-y-1">
               <span>Objetivo principal</span>
               <select
                 value={profileDraft.objective}
@@ -628,7 +621,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
                     objective: e.target.value as UserProfile['objective'],
                   })
                 }
-                className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54]"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto"
               >
                 <option value="Renda passiva">Renda passiva</option>
                 <option value="Crescimento patrimonial">Crescimento patrimonial</option>
@@ -636,7 +629,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
                 <option value="Proteção patrimonial">Proteção patrimonial</option>
               </select>
             </label>
-            <label className="block text-xs font-semibold space-y-1">
+            <label className="block text-xs font-semibold text-texto space-y-1">
               <span>Meta mensal de aportes (R$)</span>
               <input
                 type="number"
@@ -648,10 +641,37 @@ export const MenuView: React.FC<MenuViewProps> = ({
                     monthlyContributionGoal: Math.max(0, Number(e.target.value) || 0),
                   })
                 }
-                className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] border border-[#E2EFF0] dark:border-[#0E4A54] tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto nilo-numero"
               />
             </label>
-            <label className="flex items-center gap-2.5 text-xs cursor-pointer min-h-[48px] sm:min-h-[36px]">
+
+            {onToggleHideValues && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={state.hideValues}
+                onClick={onToggleHideValues}
+                className="nilo-botao w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-fundo border border-divisor flex items-center justify-between gap-3 text-left text-xs font-semibold text-texto"
+              >
+                <span className="flex items-center gap-2">
+                  {state.hideValues ? (
+                    <Eye size={18} className="text-petroleo" />
+                  ) : (
+                    <EyeOff size={18} className="text-petroleo" />
+                  )}
+                  <span>Ocultar valores em R$ na tela</span>
+                </span>
+                <span
+                  className={`font-bold ${
+                    state.hideValues ? 'text-dourado-texto' : 'text-texto-secundario'
+                  }`}
+                >
+                  {state.hideValues ? 'Ativado' : 'Desativado'}
+                </span>
+              </button>
+            )}
+
+            <label className="flex items-center gap-2.5 text-xs text-texto cursor-pointer min-h-[44px]">
               <input
                 type="checkbox"
                 checked={profileDraft.lgpdConsentAccepted}
@@ -662,79 +682,45 @@ export const MenuView: React.FC<MenuViewProps> = ({
                     lgpdConsentDate: new Date().toISOString().slice(0, 10),
                   })
                 }
-                className="w-5 h-5 accent-[#007E89]"
+                className="w-5 h-5 accent-petroleo shrink-0"
               />
               <span>Consentimento LGPD para armazenamento local no navegador</span>
             </label>
             <button
               type="submit"
-              className="w-full sm:w-auto min-h-[48px] sm:min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-r from-[#007E89] to-[#00B8BD] text-white text-xs font-bold"
+              className="nilo-botao w-full sm:w-auto min-h-[44px] px-5 py-2 rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold transition-colors"
             >
               Salvar perfil
             </button>
             {profileMsg && (
-              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                {profileMsg}
-              </p>
+              <p className="text-xs font-semibold text-positivo">{profileMsg}</p>
             )}
           </form>
 
           <div className="space-y-4">
-            <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3">
-              <h2 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
-                Aparência e Tema
-              </h2>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => onSetTheme('light')}
-                  className={`flex-1 min-h-[48px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
-                    state.theme === 'light'
-                      ? 'bg-[#03454F] text-white'
-                      : 'bg-[#EEF6F7] dark:bg-[#03262D] text-[#102F38] dark:text-[#E4F5F6]'
-                  }`}
-                >
-                  <Sun className="w-4 h-4" />
-                  Claro Turquesa
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSetTheme('dark')}
-                  className={`flex-1 min-h-[48px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
-                    state.theme === 'dark'
-                      ? 'bg-[#00B8BD] text-[#023842]'
-                      : 'bg-[#EEF6F7] dark:bg-[#03262D] text-[#102F38] dark:text-[#E4F5F6]'
-                  }`}
-                >
-                  <Moon className="w-4 h-4" />
-                  Escuro Petróleo
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3">
-              <h2 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
+            <div className="nilo-cartao p-5 space-y-3">
+              <h2 className="font-display text-base font-bold text-petroleo">
                 Backup JSON, Privacidade e Dados (LGPD)
               </h2>
-              <p className="text-xs text-[#47636B] dark:text-[#9AC9CE]">
+              <p className="text-xs text-texto-secundario">
                 Exporte ou importe backups JSON a qualquer momento.
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={onExportBackup}
-                  className="min-h-[48px] sm:min-h-[42px] px-4 py-2 rounded-xl bg-[#007E89] text-white text-xs font-bold flex items-center gap-1.5"
+                  className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold flex items-center gap-1.5"
                 >
-                  <Download className="w-4 h-4" />
-                  Exportar JSON
+                  <Download size={18} />
+                  <span>Exportar JSON</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[48px] sm:min-h-[42px] px-4 py-2 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] text-[#03454F] dark:text-white text-xs font-bold flex items-center gap-1.5"
+                  className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold flex items-center gap-1.5"
                 >
-                  <Upload className="w-4 h-4" />
-                  Importar JSON
+                  <Upload size={18} />
+                  <span>Importar JSON</span>
                 </button>
                 <input
                   ref={fileInputRef}
@@ -756,24 +742,22 @@ export const MenuView: React.FC<MenuViewProps> = ({
               </div>
 
               {backupMsg && (
-                <p className="text-xs font-semibold text-[#007E89] dark:text-[#00D2D6]">
-                  {backupMsg}
-                </p>
+                <p className="text-xs font-semibold text-acao">{backupMsg}</p>
               )}
 
-              <div className="pt-2 border-t border-[#007E89]/15">
+              <div className="pt-2 border-t border-divisor">
                 {!confirmReset ? (
                   <button
                     type="button"
                     onClick={() => setConfirmReset(true)}
-                    className="min-h-[48px] sm:min-h-[40px] px-3.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5"
+                    className="nilo-botao min-h-[44px] px-4 py-1.5 rounded-full bg-superficie border border-negativo text-negativo text-xs font-bold flex items-center gap-1.5 hover:bg-fundo"
                   >
-                    <RotateCcw className="w-4 h-4" />
-                    Excluir dados locais / Restaurar padrão
+                    <RotateCcw size={18} />
+                    <span>Excluir dados locais / Restaurar padrão</span>
                   </button>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold text-rose-700 dark:text-rose-300">
+                    <span className="text-xs font-bold text-negativo">
                       Confirmar reinício dos dados?
                     </span>
                     <button
@@ -783,14 +767,14 @@ export const MenuView: React.FC<MenuViewProps> = ({
                         setConfirmReset(false);
                         setBackupMsg('Dados locais reiniciados.');
                       }}
-                      className="min-h-[48px] sm:min-h-[38px] px-3.5 rounded-xl bg-rose-600 text-white text-xs font-bold"
+                      className="nilo-botao min-h-[44px] px-4 rounded-full bg-negativo text-superficie text-xs font-bold"
                     >
                       Confirmar
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmReset(false)}
-                      className="min-h-[48px] sm:min-h-[38px] px-3.5 rounded-xl bg-[#EEF6F7] dark:bg-[#03262D] text-xs font-bold"
+                      className="nilo-botao min-h-[44px] px-4 rounded-full bg-superficie-suave text-texto text-xs font-bold"
                     >
                       Cancelar
                     </button>
@@ -799,52 +783,54 @@ export const MenuView: React.FC<MenuViewProps> = ({
               </div>
             </div>
 
-            <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-3">
-              <h2 className="font-display text-base font-extrabold text-[#03454F] dark:text-white">
-                Conta Google e Sincronização em Nuvem
+            <div className="nilo-cartao p-5 space-y-3">
+              <h2 className="font-display text-base font-bold text-petroleo">
+                Perfil Local e Nuvem
               </h2>
+              <p className="text-xs text-texto-secundario">
+                {!online
+                  ? 'Sem conexão · Seus dados permanecem salvos localmente no aparelho.'
+                  : !CLOUD_ENABLED
+                  ? 'Sincronização em nuvem e login Google: Disponível em breve. Use Exportar/Importar JSON acima para backup.'
+                  : 'Sincronização em nuvem habilitada.'}
+              </p>
               {authUser ? (
                 <div className="space-y-2.5">
-                  <p className="text-xs text-[#102F38] dark:text-[#E4F5F6]">
-                    Conectado como <strong>{authUser.displayName}</strong> ({authUser.email}). Seus dados sincronizam automaticamente.
+                  <p className="text-xs text-texto">
+                    Perfil local ativo: <strong>{authUser.displayName}</strong> ({authUser.email}).
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {onOpenAuth && (
                       <button
                         type="button"
                         onClick={onOpenAuth}
-                        className="min-h-[48px] sm:min-h-[42px] px-4 py-2 rounded-xl bg-[#007E89] text-white text-xs font-bold"
+                        className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold"
                       >
-                        Gerenciar conta e LGPD
+                        Gerenciar perfil e LGPD
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => void onSignOutGoogle()}
-                      className="min-h-[48px] sm:min-h-[42px] px-4 py-2 rounded-xl bg-[#03454F] text-white text-xs font-bold"
-                    >
-                      Sair da conta Google
-                    </button>
+                    {onSignOutLocal && (
+                      <button
+                        type="button"
+                        onClick={() => void onSignOutLocal()}
+                        className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold"
+                      >
+                        Alternar perfil local
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
-                <div className="space-y-2.5">
-                  <p className="text-xs text-[#47636B] dark:text-[#9AC9CE]">
-                    Entre com sua conta Google para sincronizar sua carteira, metas e avatar na nuvem e publicar no Conecta.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => (onOpenAuth ? onOpenAuth() : void onSignInGoogle())}
-                    className="min-h-[48px] sm:min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#007E89] to-[#00B8BD] text-white text-xs font-bold"
-                  >
-                    Entrar com Google
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth?.()}
+                  className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold"
+                >
+                  Configurar Perfil Local
+                </button>
               )}
               {authError && (
-                <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">
-                  {authError}
-                </p>
+                <p className="text-xs font-semibold text-negativo">{authError}</p>
               )}
             </div>
 
@@ -855,75 +841,84 @@ export const MenuView: React.FC<MenuViewProps> = ({
     );
   }
 
-  if (subView === 'ajuda' || subView === 'legal') {
+  if (effectiveSubView === 'ajuda') {
+    return <HelpView state={state} />;
+  }
+
+  if (effectiveSubView === 'legal') {
     return (
-      <div className="rounded-[22px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-5 space-y-4 text-sm leading-relaxed">
-        <h2 className="font-display text-lg font-extrabold text-[#03454F] dark:text-white">
-          {subView === 'ajuda'
-            ? 'Ajuda, Suporte e Transparência do Nilo'
-            : 'Termos de Uso e Política de Privacidade (LGPD)'}
+      <div className="nilo-cartao p-5 space-y-4 text-sm leading-relaxed">
+        <h2 className="font-display text-lg font-bold text-petroleo">
+          Termos de Uso e Política de Privacidade (LGPD)
         </h2>
-        {subView === 'ajuda' ? (
-          <div className="space-y-2.5 text-xs text-[#102F38] dark:text-[#E4F5F6]">
-            <p>
-              <strong>1. Origem dos dados de mercado:</strong> Os ativos cadastrados trazem valores de referência didática editáveis manualmente.
-            </p>
-            <p>
-              <strong>2. Sem recomendação financeira:</strong> Fórmulas como Graham, Bazin, FCD e o Motor de Priorização de Aportes são ferramentas educativas e analíticas.
-            </p>
-            <p>
-              <strong>3. Assistente Nilo:</strong> Funciona localmente por regras transparentes sem envio de dados financeiros a terceiros.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2.5 text-xs text-[#102F38] dark:text-[#E4F5F6]">
-            <p>
-              <strong>Privacidade e LGPD:</strong> Suas informações financeiras são salvas localmente e, quando autenticado com Google, sincronizadas com segurança na sua conta Nilo.
-            </p>
-            <p>
-              <strong>Direitos do titular:</strong> Você pode exportar seus dados em JSON ou excluí-los integralmente em Menu → Configurações.
-            </p>
-            <p>
-              <strong>Segurança na Comunidade:</strong> É proibido compartilhar dados pessoais sensíveis, promessas de retorno garantido ou venda de cursos não oficiais.
-            </p>
-          </div>
-        )}
+        <div className="space-y-2.5 text-xs text-texto">
+          <p>
+            <strong>Privacidade e LGPD:</strong> Suas informações financeiras são salvas localmente neste dispositivo (sincronização em nuvem: disponível em breve).
+          </p>
+          <p>
+            <strong>Direitos do titular:</strong> Você pode exportar seus dados em JSON ou excluí-los integralmente em Menu → Configurações.
+          </p>
+          <p>
+            <strong>Uso consciente:</strong> Informações financeiras têm caráter educativo e organizacional, não constituindo recomendação individual de investimento.
+          </p>
+        </div>
       </div>
     );
   }
 
-  // Hub Menu estilo aplicativo Android da foto
-  const primaryRows = [
-    {
-      title: 'Meu Avatar',
-      subtitle: 'Personalize e evolua',
-      customIcon: <NiloMascotLogo size={40} className="shrink-0" />,
-      onClick: () => onChangeSubView('avatar'),
-    },
-    {
-      title: 'Loja de Avatares',
-      subtitle: 'Desbloqueie novos personagens',
-      Icon: ShoppingBag,
-      onClick: () => onChangeSubView('loja'),
-    },
-    {
-      title: 'Minhas Conquistas',
-      subtitle: `Nível ${levelInfo.level} · ${levelInfo.title}`,
-      Icon: Shield,
-      onClick: () => onChangeSubView('conquistas'),
-    },
+  const primaryRows: {
+    title: string;
+    subtitle: string;
+    Icon?: React.ComponentType<{ size?: number; className?: string }>;
+    customIcon?: React.ReactNode;
+    onClick: () => void;
+  }[] = [
+    ...(FEATURES.extraAvatars
+      ? [
+          {
+            title: 'Meu Avatar',
+            subtitle: 'Personalize seu mascote',
+            customIcon: <AvatarPortrait mood="feliz" size={40} className="shrink-0" />,
+            onClick: () => onChangeSubView('avatar'),
+          },
+        ]
+      : []),
+    ...(FEATURES.store
+      ? [
+          {
+            title: 'Loja de Avatares',
+            subtitle: 'Desbloqueie novos itens',
+            Icon: ShoppingBag,
+            onClick: () => onChangeSubView('loja'),
+          },
+        ]
+      : []),
+    ...(FEATURES.xpGamification
+      ? [
+          {
+            title: 'Minhas Conquistas',
+            subtitle: `Nível ${levelInfo.level} · ${levelInfo.title}`,
+            Icon: Shield,
+            onClick: () => onChangeSubView('conquistas'),
+          },
+        ]
+      : []),
     {
       title: 'Notificações',
-      subtitle: 'Alertas e avisos',
+      subtitle: 'Alertas e avisos internos',
       Icon: Bell,
       onClick: onOpenNotifications,
     },
-    {
-      title: 'Assistente Nilo',
-      subtitle: 'Explicações por regras locais',
-      Icon: Sparkles,
-      onClick: onOpenAssistant,
-    },
+    ...(FEATURES.assistantChat && onOpenAssistant
+      ? [
+          {
+            title: 'Assistente Nilo',
+            subtitle: 'Explicações por regras locais',
+            Icon: Sparkles,
+            onClick: onOpenAssistant,
+          },
+        ]
+      : []),
     {
       title: 'Outros Bens',
       subtitle: 'Imóveis, caixa e reservas',
@@ -931,14 +926,14 @@ export const MenuView: React.FC<MenuViewProps> = ({
       onClick: () => onChangeSubView('outros_bens'),
     },
     {
-      title: 'Configurações',
-      subtitle: 'Tema, perfil e backup JSON',
+      title: 'Configurações e Instalar',
+      subtitle: 'Perfil, backup JSON e app offline',
       Icon: Settings,
       onClick: () => onChangeSubView('configuracoes'),
     },
     {
       title: 'Ajuda e Suporte',
-      subtitle: 'Dúvidas frequentes',
+      subtitle: 'Dúvidas frequentes e diagnóstico',
       Icon: HelpCircle,
       onClick: () => onChangeSubView('ajuda'),
     },
@@ -951,89 +946,88 @@ export const MenuView: React.FC<MenuViewProps> = ({
   ];
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h1 className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-[#03454F] dark:text-white leading-tight">
-            Menu
-          </h1>
-          <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE] mt-0.5">
-            Configurações, conta e ferramentas.
-          </p>
+    <div className="w-full max-w-[1120px] mx-auto space-y-4">
+      <div className="nilo-cartao p-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <AvatarPortrait mood="feliz" size={48} alt="Perfil Nilo" className="shrink-0" />
+          <div className="min-w-0">
+            <h1 className="font-display text-[22px] sm:text-[26px] font-bold tracking-tight text-petroleo leading-tight truncate">
+              Menu
+            </h1>
+            <p className="text-xs text-texto-secundario truncate">
+              Configurações, conta, privacidade e atalhos.
+            </p>
+          </div>
         </div>
-
-        <button
-          type="button"
-          onClick={() => onSetTheme(state.theme === 'dark' ? 'light' : 'dark')}
-          className="min-h-[48px] sm:min-h-[40px] px-4 py-1.5 rounded-full bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] text-xs font-bold text-[#03454F] dark:text-[#E4F5F6] flex items-center gap-1.5 hover:bg-[#EEF6F7] dark:hover:bg-[#083842] transition-colors"
-        >
-          {state.theme === 'dark' ? <Sun className="w-4 h-4 text-[#007E89] dark:text-[#00D2D6]" /> : <Moon className="w-4 h-4 text-[#007E89] dark:text-[#00D2D6]" />}
-          {state.theme === 'dark' ? 'Tema Claro' : 'Tema Escuro'}
-        </button>
+        {onToggleHideValues && (
+          <button
+            type="button"
+            onClick={onToggleHideValues}
+            className="nilo-botao min-h-[44px] px-3.5 rounded-full bg-superficie-suave border border-borda-sutil text-xs font-semibold text-petroleo inline-flex items-center gap-1.5 shrink-0"
+          >
+            {state.hideValues ? <Eye size={18} /> : <EyeOff size={18} />}
+            <span>{state.hideValues ? 'Mostrar' : 'Ocultar'}</span>
+          </button>
+        )}
       </div>
 
-      {/* Lista vertical unificada estilo Nubank com divisórias 1px e ícones circulares */}
-      <div className="rounded-[24px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] divide-y divide-[#E2EFF0] dark:divide-[#0E4A54] overflow-hidden">
+      <div className="nilo-cartao divide-y divide-divisor overflow-hidden">
         {primaryRows.map((row) => (
           <button
             key={row.title}
             type="button"
             onClick={row.onClick}
-            className="w-full min-h-[64px] hover:bg-[#EEF6F7] dark:hover:bg-[#083842] px-4 py-3.5 flex items-center justify-between gap-3 text-left transition-colors active:opacity-80"
+            className="nilo-botao w-full min-h-[64px] hover:bg-fundo px-4 py-3.5 flex items-center justify-between gap-3 text-left transition-colors"
           >
             <div className="flex items-center gap-3.5 min-w-0">
               {row.customIcon ? (
                 row.customIcon
               ) : (
-                <span className="w-10 h-10 rounded-full bg-[#EEF6F7] dark:bg-[#083842] text-[#007E89] dark:text-[#00D2D6] flex items-center justify-center shrink-0">
-                  {row.Icon && <row.Icon className="w-5 h-5" />}
+                <span className="w-11 h-11 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo flex items-center justify-center shrink-0">
+                  {row.Icon && <row.Icon size={24} />}
                 </span>
               )}
               <div className="min-w-0">
-                <p className="font-display text-sm font-extrabold text-[#03454F] dark:text-white truncate">
+                <p className="font-display text-sm font-bold text-texto truncate">
                   {row.title}
                 </p>
-                <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE] truncate">
-                  {row.subtitle}
-                </p>
+                <p className="text-xs text-texto-secundario truncate">{row.subtitle}</p>
               </div>
             </div>
-            <ChevronRight className="w-4 h-4 text-[#4E6F75] dark:text-[#9AC9CE] shrink-0" />
+            <ChevronRight size={18} className="text-texto-secundario shrink-0" />
           </button>
         ))}
       </div>
 
-      {/* Botão de Conta Google / Tela de Login e Privacidade */}
       {authUser ? (
         <button
           type="button"
-          onClick={() => (onOpenAuth ? onOpenAuth() : void onSignOutGoogle())}
-          className="w-full min-h-[52px] rounded-full bg-[#007E89] hover:bg-[#006973] dark:bg-[#00B8BD] px-5 py-3 flex items-center justify-center gap-2 text-sm font-extrabold text-white dark:text-[#022A31] transition-colors"
+          onClick={() => (onOpenAuth ? onOpenAuth() : void onSignOutLocal?.())}
+          className="nilo-botao w-full min-h-[48px] rounded-full bg-petroleo hover:bg-petroleo-medio px-5 py-3 flex items-center justify-center gap-2 text-sm font-bold text-superficie transition-colors"
         >
-          <User className="w-4 h-4" />
-          Conta conectada ({authUser.displayName})
+          <User size={20} />
+          <span>Perfil local ativo ({authUser.displayName})</span>
         </button>
       ) : (
         <button
           type="button"
-          onClick={() => (onOpenAuth ? onOpenAuth() : void onSignInGoogle())}
-          className="w-full min-h-[52px] rounded-full bg-[#007E89] hover:bg-[#006973] dark:bg-[#00B8BD] px-5 py-3 flex items-center justify-center gap-2 text-sm font-extrabold text-white dark:text-[#022A31] transition-colors"
+          onClick={() => onOpenAuth?.()}
+          className="nilo-botao w-full min-h-[48px] rounded-full bg-petroleo hover:bg-petroleo-medio px-5 py-3 flex items-center justify-center gap-2 text-sm font-bold text-superficie transition-colors"
         >
-          <LogIn className="w-4 h-4" />
-          Entrar com Google e sincronizar
+          <LogIn size={20} />
+          <span>Perfil Local e Backup</span>
         </button>
       )}
 
-      {/* Atalhos rápidos por domínio (para navegação direta desktop/tablet) */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
         <MenuCategory
           title="Meu dinheiro"
           items={[
-            { label: 'Salário e holerite', Icon: Receipt, onClick: () => onNavigateTab('bolso', 'holerite') },
-            { label: 'Lançamentos', Icon: Wallet, onClick: () => onNavigateTab('bolso', 'lancamentos') },
-            { label: 'Metas e reserva', Icon: PiggyBank, onClick: () => onNavigateTab('bolso', 'metas') },
-            { label: 'Orçamento mensal', Icon: Sliders, onClick: () => onNavigateTab('bolso', 'orcamento') },
-            { label: 'Assinaturas', Icon: Repeat, onClick: () => onNavigateTab('bolso', 'lancamentos') },
+            { label: 'Salário e holerite', Icon: Receipt, onClick: () => onNavigateTab('financas', 'holerite') },
+            { label: 'Lançamentos', Icon: Wallet, onClick: () => onNavigateTab('financas', 'lancamentos') },
+            { label: 'Metas e reserva', Icon: PiggyBank, onClick: () => onNavigateTab('financas', 'metas') },
+            { label: 'Orçamento mensal', Icon: Sliders, onClick: () => onNavigateTab('financas', 'orcamento') },
+            { label: 'Assinaturas', Icon: Repeat, onClick: () => onNavigateTab('financas', 'lancamentos') },
           ]}
         />
 
@@ -1044,7 +1038,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
             { label: 'Minha carteira', Icon: TrendingUp, onClick: () => onNavigateTab('investir', 'carteira') },
             { label: 'Rankings e preço-teto', Icon: Award, onClick: () => onNavigateTab('investir', 'rankings') },
             { label: 'Calculadoras financeiras', Icon: Calculator, onClick: () => onNavigateTab('investir', 'calculadoras') },
-            { label: 'Academia Nilo', Icon: BookOpen, onClick: () => onNavigateTab('conecta', 'academia') },
+            { label: 'Academia Nilo', Icon: BookOpen, onClick: () => onNavigateTab('academia', 'academia') },
           ]}
         />
       </div>
@@ -1054,27 +1048,29 @@ export const MenuView: React.FC<MenuViewProps> = ({
 
 const MenuCategory: React.FC<{
   title: string;
-  items: { label: string; Icon: React.ComponentType<{ className?: string }>; onClick: () => void }[];
+  items: {
+    label: string;
+    Icon: React.ComponentType<{ size?: number; className?: string }>;
+    onClick: () => void;
+  }[];
 }> = ({ title, items }) => (
-  <div className="rounded-[24px] bg-white dark:bg-[#052E36] border border-[#E2EFF0] dark:border-[#0E4A54] p-4 space-y-2">
-    <h3 className="font-display text-sm font-extrabold text-[#03454F] dark:text-[#9DE2E8] px-2">
-      {title}
-    </h3>
-    <ul className="divide-y divide-[#E2EFF0] dark:divide-[#0E4A54]">
+  <div className="nilo-cartao p-4 space-y-2">
+    <h3 className="font-display text-sm font-bold text-petroleo px-2">{title}</h3>
+    <ul className="divide-y divide-divisor">
       {items.map(({ label, Icon, onClick }) => (
         <li key={label}>
           <button
             type="button"
             onClick={onClick}
-            className="w-full min-h-[48px] sm:min-h-[44px] px-2 py-2 flex items-center justify-between gap-3 text-left text-xs font-bold text-[#03454F] dark:text-[#E4F5F6] hover:bg-[#EEF6F7] dark:hover:bg-[#083842] rounded-xl transition-colors"
+            className="nilo-botao w-full min-h-[44px] px-2 py-2 flex items-center justify-between gap-3 text-left text-xs font-bold text-texto hover:bg-fundo rounded-xl transition-colors"
           >
             <span className="flex items-center gap-3">
-              <span className="w-8 h-8 rounded-full bg-[#EEF6F7] dark:bg-[#083842] text-[#007E89] dark:text-[#00D2D6] flex items-center justify-center shrink-0">
-                <Icon className="w-4 h-4" />
+              <span className="w-9 h-9 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo flex items-center justify-center shrink-0">
+                <Icon size={18} />
               </span>
               <span>{label}</span>
             </span>
-            <ChevronRight className="w-4 h-4 text-[#4E6F75] dark:text-[#9AC9CE]" />
+            <ChevronRight size={16} className="text-texto-secundario" />
           </button>
         </li>
       ))}

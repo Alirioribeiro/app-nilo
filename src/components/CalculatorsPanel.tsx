@@ -423,16 +423,16 @@ export const CalculatorsPanel: React.FC<{
 
   return (
     <div className="space-y-4">
-      <div className="rounded-[20px] bg-white dark:bg-[#05363F] border border-[#DCEEEF] dark:border-[#0E4A54] p-4 sm:p-5 space-y-4 shadow-[0_2px_10px_rgba(3,61,70,0.04)]">
+      <div className="nilo-cartao p-4 sm:p-5 space-y-4">
         <div className="flex items-center gap-2.5">
-          <span className="w-9 h-9 rounded-xl bg-[#D2F5F7] dark:bg-[#084A56] text-[#007E89] dark:text-[#00D2D6] flex items-center justify-center shrink-0">
-            <Calculator className="w-5 h-5" />
+          <span className="w-10 h-10 rounded-xl bg-superficie-suave border border-borda-sutil text-petroleo flex items-center justify-center shrink-0">
+            <Calculator size={24} />
           </span>
           <div>
-            <h2 className="font-display text-lg font-bold text-[#043840] dark:text-white">
+            <h2 className="font-display text-lg font-bold text-texto">
               Calculadoras Financeiras
             </h2>
-            <p className="text-xs text-[#4E6F75] dark:text-[#9AC9CE]">
+            <p className="text-xs text-texto-secundario">
               Projeções nominais e reais ajustadas pela inflação para planejamento consciente.
             </p>
           </div>
@@ -444,10 +444,10 @@ export const CalculatorsPanel: React.FC<{
               key={c.id}
               type="button"
               onClick={() => setActiveCalc(c.id)}
-              className={`min-h-[48px] sm:min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`nilo-botao min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
                 activeCalc === c.id
-                  ? 'bg-[#033D46] text-white dark:bg-[#00B8BD] dark:text-[#022A31]'
-                  : 'bg-[#F4FAFA] dark:bg-[#032930] border border-[#DCEEEF] dark:border-[#0E4A54] text-[#043840] dark:text-[#E4F5F6] hover:bg-[#E5F3F4] dark:hover:bg-[#074752]'
+                  ? 'bg-petroleo text-superficie'
+                  : 'bg-superficie-suave border border-divisor text-texto hover:bg-divisor'
               }`}
             >
               {c.label}
@@ -455,7 +455,7 @@ export const CalculatorsPanel: React.FC<{
           ))}
         </div>
 
-        <div className="pt-3 border-t border-[#DCEEEF] dark:border-[#0E4A54]">{renderCalculatorBody()}</div>
+        <div className="pt-3 border-t border-divisor">{renderCalculatorBody()}</div>
       </div>
     </div>
   );
@@ -469,7 +469,7 @@ const NumberInput: React.FC<{
   min?: number;
   max?: number;
 }> = ({ label, value, onChange, step = 1, min = 0, max }) => (
-  <label className="text-xs font-semibold text-[#043840] dark:text-[#E4F5F6] space-y-1 block">
+  <label className="text-xs font-semibold text-texto space-y-1 block">
     <span className="block truncate">{label}</span>
     <input
       type="number"
@@ -481,7 +481,7 @@ const NumberInput: React.FC<{
         const parsed = Number(e.target.value);
         onChange(Number.isFinite(parsed) ? parsed : 0);
       }}
-      className="w-full min-h-[48px] sm:min-h-[42px] px-3 rounded-xl bg-[#F4FAFA] dark:bg-[#032930] border border-[#DCEEEF] dark:border-[#0E4A54] tabular-nums text-sm"
+      className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto nilo-numero text-sm"
     />
   </label>
 );
@@ -493,18 +493,18 @@ const ResultCard: React.FC<{
   highlight?: boolean;
 }> = ({ label, value, sub, highlight }) => (
   <div
-    className={`rounded-2xl p-4 border ${
+    className={`rounded-[16px] p-4 border ${
       highlight
-        ? 'bg-[#D2F5F7] dark:bg-[#084A56] text-[#043840] dark:text-white border-[#B9E5E8] dark:border-[#00B8BD]/30'
-        : 'bg-[#F4FAFA] dark:bg-[#032930] text-[#043840] dark:text-white border-[#DCEEEF] dark:border-[#0E4A54]'
+        ? 'bg-superficie-suave text-texto border-borda-sutil'
+        : 'bg-fundo text-texto border-divisor'
     }`}
   >
-    <p className={`text-xs font-semibold ${highlight ? 'text-[#007E89] dark:text-[#9AC9CE]' : 'text-[#4E6F75] dark:text-[#9AC9CE]'}`}>
+    <p className={`text-xs font-semibold ${highlight ? 'text-petroleo' : 'text-texto-secundario'}`}>
       {label}
     </p>
-    <p className="mt-1 font-display text-xl font-extrabold tabular-nums">{value}</p>
+    <p className="mt-1 font-display text-xl font-bold nilo-numero text-texto">{value}</p>
     {sub && (
-      <p className={`mt-1 text-[11px] ${highlight ? 'text-[#043840]/80 dark:text-[#E4F5F6]/85' : 'text-[#4E6F75] dark:text-[#9AC9CE]'}`}>
+      <p className="mt-1 text-[11px] text-texto-secundario">
         {sub}
       </p>
     )}

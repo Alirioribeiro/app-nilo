@@ -1,5 +1,5 @@
-import { INITIAL_STATE, createDemoState } from '../data/initialState';
-import { NiloAppState } from '../types/nilo';
+import { DEFAULT_WIDGETS, INITIAL_STATE, createDemoState } from '../data/initialState';
+import { DashboardWidgetConfig, NiloAppState } from '../types/nilo';
 
 export interface AuthSession {
   uid: string;
@@ -9,32 +9,26 @@ export interface AuthSession {
   createdAt: string;
 }
 
-interface StoredLocalAccount {
-  uid: string;
-  name: string;
-  email: string;
-  passwordHash: string;
-  createdAt: string;
+export interface CachedQuoteEntry {
+  price: number;
+  dayChangePct: number;
+  updatedAt: string;
+  source: string;
+  stale?: boolean;
+  historyPoints?: { label: string; value: number }[];
 }
+
+export interface QuotesCachePayload {
+  quotes: Record<string, CachedQuoteEntry>;
+  fetchedAt: string | null;
+}
+
+export const GUEST_UID = 'guest_offline';
 
 const SESSION_KEY = 'nilo_auth_session_v1';
-const ACCOUNTS_KEY = 'nilo_local_accounts_v1';
 const USER_STATE_PREFIX = 'nilo_user_state_v1_';
 const LEGACY_STATE_KEY = 'nilo_app_state_v1';
-
-function hashPassword(raw: string): string {
-  // Deterministic lightweight obfuscation for local storage (ready to swap with Firebase/Supabase Auth)
-  let h1 = 0xdeadbeef ^ raw.length;
-  let h2 = 0x41c6ce57 ^ raw.length;
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return `${(h2 >>> 0).toString(16)}_${(h1 >>> 0).toString(16)}`;
-}
+const QUOTES_CACHE_KEY = 'nilo_quotes_cache_v1';
 
 export function loadAuthSession(): AuthSession | null {
   try {
@@ -70,135 +64,96 @@ export function clearAuthSession(): void {
   }
 }
 
-function loadLocalAccounts(): StoredLocalAccount[] {
-  try {
-    const raw = localStorage.getItem(ACCOUNTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveLocalAccounts(accounts: StoredLocalAccount[]): void {
-  try {
-    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-  } catch {
-    // Ignore errors
-  }
-}
-
-export function registerLocalAccount(
-  name: string,
-  email: string,
-  password: string
-): { ok: true; session: AuthSession } | { ok: false; error: string } {
-  const cleanName = name.trim();
-  const cleanEmail = email.trim().toLowerCase();
-  if (cleanName.length < 2) {
-    return { ok: false, error: 'Informe seu nome completo.' };
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    return { ok: false, error: 'Informe um e-mail válido.' };
-  }
-  if (password.length < 6) {
-    return { ok: false, error: 'A senha deve ter pelo menos 6 caracteres.' };
-  }
-
-  const accounts = loadLocalAccounts();
-  if (accounts.some((a) => a.email === cleanEmail)) {
-    return { ok: false, error: 'Este e-mail já possui cadastro. Faça login na aba Entrar.' };
-  }
-
-  const uid = `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const now = new Date().toISOString();
-  const newAccount: StoredLocalAccount = {
-    uid,
-    name: cleanName,
-    email: cleanEmail,
-    passwordHash: hashPassword(password),
-    createdAt: now,
-  };
-  saveLocalAccounts([...accounts, newAccount]);
-
-  const session: AuthSession = {
-    uid,
-    name: cleanName,
-    email: cleanEmail,
-    provider: 'email',
-    createdAt: now,
-  };
-  saveAuthSession(session);
-
-  // Seed fresh user profile preserving assets catalog
-  const freshState: NiloAppState = {
-    ...INITIAL_STATE,
-    theme: 'light',
-    profile: {
-      ...INITIAL_STATE.profile,
-      name: cleanName,
-      email: cleanEmail,
-      lgpdConsentAccepted: true,
-      lgpdConsentDate: now.slice(0, 10),
-    },
-  };
-  saveUserState(uid, freshState);
-
-  return { ok: true, session };
-}
-
-export function authenticateLocalAccount(
-  email: string,
-  password: string
-): { ok: true; session: AuthSession } | { ok: false; error: string } {
-  const cleanEmail = email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    return { ok: false, error: 'Informe um e-mail válido.' };
-  }
-  if (!password) {
-    return { ok: false, error: 'Digite sua senha para entrar.' };
-  }
-
-  const accounts = loadLocalAccounts();
-  const found = accounts.find((a) => a.email === cleanEmail);
-  if (!found || found.passwordHash !== hashPassword(password)) {
-    return { ok: false, error: 'E-mail ou senha incorretos.' };
-  }
-
-  const session: AuthSession = {
-    uid: found.uid,
-    name: found.name,
-    email: found.email,
-    provider: 'email',
-    createdAt: found.createdAt,
-  };
-  saveAuthSession(session);
-  return { ok: true, session };
-}
-
 export function startDemoSession(): { session: AuthSession; state: NiloAppState } {
   const session: AuthSession = {
-    uid: 'demo_nilo',
-    name: 'Lucas Mendes',
-    email: 'demo@nilo.app.br',
+    uid: GUEST_UID,
+    name: 'Visitante Offline',
+    email: 'offline@nilo.local',
     provider: 'demo',
     createdAt: new Date().toISOString(),
   };
   const demoState = createDemoState();
   saveAuthSession(session);
-  saveUserState(session.uid, demoState);
+  saveUserState(GUEST_UID, demoState);
   return { session, state: demoState };
+}
+
+export function startLocalProfileSession(
+  name: string,
+  email?: string
+): { session: AuthSession; state: NiloAppState } {
+  const cleanName = name.trim() || 'Investidor Local';
+  const cleanEmail = email?.trim() || 'local@nilo.app';
+  const session: AuthSession = {
+    uid: GUEST_UID,
+    name: cleanName,
+    email: cleanEmail,
+    provider: 'demo',
+    createdAt: new Date().toISOString(),
+  };
+  const existing = loadUserState(GUEST_UID, true);
+  const nextState: NiloAppState = {
+    ...existing,
+    profile: {
+      ...existing.profile,
+      name: cleanName,
+      email: cleanEmail,
+      lgpdConsentAccepted: true,
+      lgpdConsentDate:
+        existing.profile.lgpdConsentDate || new Date().toISOString().slice(0, 10),
+    },
+  };
+  saveAuthSession(session);
+  saveUserState(GUEST_UID, nextState);
+  return { session, state: nextState };
+}
+
+export function mergeWidgets(saved?: DashboardWidgetConfig[]): DashboardWidgetConfig[] {
+  if (!Array.isArray(saved) || saved.length === 0) return DEFAULT_WIDGETS;
+  const savedIds = new Set(saved.map((w) => w.id));
+  const missing = DEFAULT_WIDGETS.filter((dw) => !savedIds.has(dw.id));
+  if (missing.length === 0) return saved;
+  const result = [...saved];
+  const idxAfterMetrics = result.findIndex((w) => w.id === 'indicadores_mes');
+  if (idxAfterMetrics >= 0) {
+    result.splice(idxAfterMetrics + 1, 0, ...missing);
+  } else {
+    result.unshift(...missing);
+  }
+  return result;
 }
 
 export function hydrateNiloState(parsed: Partial<NiloAppState>): NiloAppState {
   return {
     ...INITIAL_STATE,
     ...parsed,
-    theme: 'light',
+    widgets: mergeWidgets(parsed.widgets),
     profile: { ...INITIAL_STATE.profile, ...parsed.profile },
     payslip: { ...INITIAL_STATE.payslip, ...parsed.payslip },
     budget: { ...INITIAL_STATE.budget, ...parsed.budget },
+    transactions: Array.isArray(parsed.transactions) ? parsed.transactions : INITIAL_STATE.transactions,
+    goals: Array.isArray(parsed.goals) ? parsed.goals : INITIAL_STATE.goals,
+    otherAssets: Array.isArray(parsed.otherAssets) ? parsed.otherAssets : INITIAL_STATE.otherAssets,
+    assets: Array.isArray(parsed.assets) ? parsed.assets : INITIAL_STATE.assets,
+    portfolioTransactions: Array.isArray(parsed.portfolioTransactions)
+      ? parsed.portfolioTransactions
+      : INITIAL_STATE.portfolioTransactions,
+    dividends: Array.isArray(parsed.dividends) ? parsed.dividends : INITIAL_STATE.dividends,
+    favorites: Array.isArray(parsed.favorites) ? parsed.favorites : INITIAL_STATE.favorites,
+    radar: Array.isArray(parsed.radar) ? parsed.radar : INITIAL_STATE.radar,
+    pausedTickers: Array.isArray(parsed.pausedTickers)
+      ? parsed.pausedTickers
+      : INITIAL_STATE.pausedTickers,
+    portfolioSnapshots: Array.isArray(parsed.portfolioSnapshots)
+      ? parsed.portfolioSnapshots
+      : INITIAL_STATE.portfolioSnapshots,
+    posts: Array.isArray(parsed.posts) ? parsed.posts : INITIAL_STATE.posts,
+    blockedAuthors: Array.isArray(parsed.blockedAuthors)
+      ? parsed.blockedAuthors
+      : INITIAL_STATE.blockedAuthors,
+    notifications: Array.isArray(parsed.notifications)
+      ? parsed.notifications
+      : INITIAL_STATE.notifications,
     valuationSettings: {
       ...INITIAL_STATE.valuationSettings,
       ...parsed.valuationSettings,
@@ -208,7 +163,12 @@ export function hydrateNiloState(parsed: Partial<NiloAppState>): NiloAppState {
       ...parsed.prioritizationWeights,
     },
     gamification: { ...INITIAL_STATE.gamification, ...parsed.gamification },
-    avatar: { ...INITIAL_STATE.avatar, ...parsed.avatar },
+    avatar: {
+      ...INITIAL_STATE.avatar,
+      ...parsed.avatar,
+      animationsEnabled: parsed.avatar?.animationsEnabled ?? true,
+      showOnHome: parsed.avatar?.showOnHome ?? true,
+    },
     notificationPrefs: {
       ...INITIAL_STATE.notificationPrefs,
       ...parsed.notificationPrefs,
@@ -216,29 +176,47 @@ export function hydrateNiloState(parsed: Partial<NiloAppState>): NiloAppState {
   };
 }
 
+export function createFreshAccountState(name: string, email: string): NiloAppState {
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    ...INITIAL_STATE,
+    widgets: DEFAULT_WIDGETS,
+    profile: {
+      ...INITIAL_STATE.profile,
+      name: name.trim() || INITIAL_STATE.profile.name,
+      email: email.trim(),
+      lgpdConsentAccepted: true,
+      lgpdConsentDate: today,
+    },
+  };
+}
+
 export function loadUserState(uid: string, fallbackDemo = false): NiloAppState {
   try {
+    const uidKey = `${USER_STATE_PREFIX}${uid}`;
     const raw =
-      localStorage.getItem(`${USER_STATE_PREFIX}${uid}`) ??
-      localStorage.getItem(LEGACY_STATE_KEY);
+      localStorage.getItem(uidKey) ??
+      (uid === GUEST_UID ? localStorage.getItem(LEGACY_STATE_KEY) : null);
     if (!raw) {
-      return fallbackDemo ? createDemoState() : { ...INITIAL_STATE, theme: 'light' };
+      return fallbackDemo ? createDemoState() : { ...INITIAL_STATE, widgets: DEFAULT_WIDGETS };
     }
     const parsed = JSON.parse(raw) as Partial<NiloAppState>;
     if (!parsed || typeof parsed !== 'object' || !parsed.profile) {
-      return fallbackDemo ? createDemoState() : { ...INITIAL_STATE, theme: 'light' };
+      return fallbackDemo ? createDemoState() : { ...INITIAL_STATE, widgets: DEFAULT_WIDGETS };
     }
     return hydrateNiloState(parsed);
   } catch {
-    return fallbackDemo ? createDemoState() : { ...INITIAL_STATE, theme: 'light' };
+    return fallbackDemo ? createDemoState() : { ...INITIAL_STATE, widgets: DEFAULT_WIDGETS };
   }
 }
 
 export function saveUserState(uid: string, state: NiloAppState): void {
   try {
-    const payload = JSON.stringify({ ...state, theme: 'light' });
+    const payload = JSON.stringify(state);
     localStorage.setItem(`${USER_STATE_PREFIX}${uid}`, payload);
-    localStorage.setItem(LEGACY_STATE_KEY, payload);
+    if (uid === GUEST_UID) {
+      localStorage.setItem(LEGACY_STATE_KEY, payload);
+    }
   } catch {
     // Ignore storage quota errors gracefully
   }
@@ -247,8 +225,43 @@ export function saveUserState(uid: string, state: NiloAppState): void {
 export function clearUserState(uid: string): void {
   try {
     localStorage.removeItem(`${USER_STATE_PREFIX}${uid}`);
-    localStorage.removeItem(LEGACY_STATE_KEY);
+    if (uid === GUEST_UID) {
+      localStorage.removeItem(LEGACY_STATE_KEY);
+    }
   } catch {
     // Ignore errors
+  }
+}
+
+export function loadQuotesCache(): QuotesCachePayload {
+  try {
+    const raw = localStorage.getItem(QUOTES_CACHE_KEY);
+    if (!raw) return { quotes: {}, fetchedAt: null };
+    const parsed = JSON.parse(raw) as Partial<QuotesCachePayload>;
+    if (!parsed || typeof parsed.quotes !== 'object' || !parsed.quotes) {
+      return { quotes: {}, fetchedAt: null };
+    }
+    return {
+      quotes: parsed.quotes,
+      fetchedAt: typeof parsed.fetchedAt === 'string' ? parsed.fetchedAt : null,
+    };
+  } catch {
+    return { quotes: {}, fetchedAt: null };
+  }
+}
+
+export function saveQuotesCache(
+  quotes: Record<string, CachedQuoteEntry>,
+  fetchedAt: string | null
+): void {
+  try {
+    const existing = loadQuotesCache();
+    const merged: QuotesCachePayload = {
+      quotes: { ...existing.quotes, ...quotes },
+      fetchedAt: fetchedAt ?? existing.fetchedAt,
+    };
+    localStorage.setItem(QUOTES_CACHE_KEY, JSON.stringify(merged));
+  } catch {
+    // Ignore storage quota errors gracefully
   }
 }

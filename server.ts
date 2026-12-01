@@ -1,34 +1,102 @@
 import 'dotenv/config';
 import express from 'express';
+import rateLimit from 'express-rate-limit';
+import helmet from 'helmet';
 import http from 'node:http';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { isSqlConfigured } from './src/db/index.ts';
 import {
   createCommunityPost,
   deleteUserAccountData,
+  getOrCreateUser,
   getUserStateByUid,
-  setPostLike,
   listCommunityPosts,
+  togglePostLike,
   upsertUserStateByUid,
 } from './src/db/users.ts';
-import { type AuthenticatedRequest, requireAuth } from './src/middleware/auth.ts';
-
-import { validateState } from './src/utils/stateValidation.ts';
-import { dailyVariation } from './src/utils/marketQuote.ts';
-import { getAdminAuth } from './src/lib/firebase-admin.ts';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+import { type AuthenticatedRequest, optionalAuth, requireAuth } from './src/middleware/auth.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+const ALLOWED_GROUPS = new Set([
+  'Dividendos',
+  'Fundos imobiliários',
+  'Investimento em valor',
+  'Renda fixa',
+  'Iniciantes',
+  'Independência financeira',
+  'Investimentos internacionais',
+]);
+
+const RESERVED_NAME_PATTERN = /\b(nilo|oficial|admin|administrador|moderador|suporte|sistema|equipe)\b/i;
+
 const FORBIDDEN_POST_PATTERNS = [
   /garantid[oa]/i,
   /compre meu curso/i,
   /lucro certo/i,
-  /pix/i,
+  /\bpix\b/i,
   /whatsapp/i,
   /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/,
 ];
+
+const SharedAllocationItemSchema = z.object({
+  label: z.string().trim().min(1).max(60),
+  pct: z.number().finite().min(0).max(100),
+});
+
+const CreatePostSchema = z.object({
+  content: z.string().trim().min(1).max(1000),
+  group: z.string().trim().refine((g) => ALLOWED_GROUPS.has(g), {
+    message: 'Grupo inválido.',
+  }),
+  nickname: z.string().trim().min(2).max(40).optional(),
+  sharedAllocation: z.array(SharedAllocationItemSchema).max(10).nullable().optional(),
+});
+
+const NiloStatePayloadSchema = z
+  .object({
+    version: z.number().int().positive().optional(),
+    theme: z.enum(['light', 'dark']).optional(),
+    hideValues: z.boolean().optional(),
+    profile: z
+      .object({
+        name: z.string().max(120),
+        email: z.string().max(180).optional(),
+      })
+      .passthrough(),
+    assets: z.array(z.object({ ticker: z.string().min(1) }).passthrough()).max(500),
+    portfolioTransactions: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1),
+            ticker: z.string().min(1),
+            type: z.enum(['compra', 'venda']),
+            quantity: z.number().finite().nonnegative(),
+            unitPrice: z.number().finite().nonnegative(),
+            date: z.string().min(1),
+          })
+          .passthrough()
+      )
+      .max(5000),
+    transactions: z
+      .array(
+        z
+          .object({
+            id: z.string().min(1),
+            type: z.enum(['receita', 'despesa', 'aporte', 'reserva']),
+            amount: z.number().finite().nonnegative(),
+            date: z.string().min(1),
+          })
+          .passthrough()
+      )
+      .max(10000),
+    dividends: z.array(z.record(z.string(), z.unknown())).max(5000).optional(),
+    goals: z.array(z.record(z.string(), z.unknown())).max(200).optional(),
+  })
+  .passthrough();
 
 interface LiveQuoteResult {
   ticker: string;
@@ -37,6 +105,7 @@ interface LiveQuoteResult {
   dayChangePct: number;
   updatedAt: string;
   source: string;
+  stale?: boolean;
   historyPoints: { label: string; value: number }[];
 }
 
@@ -57,6 +126,17 @@ function formatSaoPauloTimestamp(epochSec?: number): string {
   }).formatToParts(date);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
   return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`;
+}
+
+function formatSaoPauloShortDate(epochSec: number): string {
+  const parts = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+  }).formatToParts(new Date(epochSec * 1000));
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+  return `${day}/${month}`;
 }
 
 async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteResult | null> {
@@ -112,18 +192,26 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
       }
 
       const price = Number(meta.regularMarketPrice.toFixed(2));
+      const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? price;
+      const rawPct =
+        typeof meta.regularMarketChangePercent === 'number'
+          ? meta.regularMarketChangePercent
+          : prevClose > 0
+          ? ((price - prevClose) / prevClose) * 100
+          : 0;
+
       const timestamps = result.timestamp ?? [];
       const closes = result.indicators?.quote?.[0]?.close ?? [];
       const pairs: { label: string; value: number }[] = [];
       for (let i = 0; i < Math.min(timestamps.length, closes.length); i++) {
         const c = closes[i];
         if (typeof c === 'number' && c > 0) {
-          const d = new Date(timestamps[i] * 1000);
-          const label = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
-          pairs.push({ label, value: Number(c.toFixed(2)) });
+          pairs.push({
+            label: formatSaoPauloShortDate(timestamps[i]),
+            value: Number(c.toFixed(2)),
+          });
         }
       }
-      const rawPct = dailyVariation(price, meta, timestamps, closes);
       const recentHistory = pairs.slice(-6);
       if (recentHistory.length > 0) {
         recentHistory[recentHistory.length - 1] = { label: 'Atual', value: price };
@@ -135,7 +223,8 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
         price,
         dayChangePct: Number(rawPct.toFixed(2)),
         updatedAt: formatSaoPauloTimestamp(meta.regularMarketTime),
-        source: 'B3 via Yahoo Finance (pode haver atraso)',
+        source: 'Cotação com atraso (~15 min) · Yahoo Finance',
+        stale: false,
         historyPoints: recentHistory,
       };
 
@@ -145,21 +234,109 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
       // Try next host
     }
   }
+
+  // Fallback to stale cached quote when external provider fails
+  if (cached) {
+    return {
+      ...cached.data,
+      stale: true,
+      source: 'Cotação com atraso (~15 min) · Cache desatualizado',
+    };
+  }
+
   return null;
+}
+
+function resolveAuthorDisplayName(tokenName: string, nickname?: string): string {
+  if (nickname) {
+    const cleanNick = nickname.trim().slice(0, 40);
+    if (cleanNick.length >= 2 && !RESERVED_NAME_PATTERN.test(cleanNick)) {
+      return cleanNick;
+    }
+  }
+  const cleanTokenName = tokenName.trim().slice(0, 60);
+  if (cleanTokenName && !RESERVED_NAME_PATTERN.test(cleanTokenName)) {
+    return cleanTokenName;
+  }
+  return 'Investidor Nilo';
 }
 
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '2mb' }));
-  app.use('/api/me', (_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+
+  app.use(
+    helmet({
+      frameguard: false,
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      crossOriginEmbedderPolicy: false,
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'self'"],
+          baseUri: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            ...(IS_PROD ? [] : ["'unsafe-inline'", "'unsafe-eval'"]),
+            'https://apis.google.com',
+            'https://www.gstatic.com',
+          ],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https://*.googleusercontent.com'],
+          connectSrc: [
+            "'self'",
+            'https://identitytoolkit.googleapis.com',
+            'https://securetoken.googleapis.com',
+            'https://www.googleapis.com',
+            'https://firebaseinstallations.googleapis.com',
+            'https://firestore.googleapis.com',
+            'https://*.googleapis.com',
+          ],
+          frameSrc: [
+            "'self'",
+            'https://*.firebaseapp.com',
+            'https://accounts.google.com',
+          ],
+          objectSrc: ["'none'"],
+        },
+      },
+    })
+  );
+
+  app.use(express.json({ limit: '1mb' }));
+
+  const readLimiter = rateLimit({
+    windowMs: 60_000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Muitas requisições. Aguarde um instante.' },
+  });
+
+  const writeLimiter = rateLimit({
+    windowMs: 60_000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Limite de alterações atingido. Tente novamente em instantes.' },
+  });
+
+  const likeLimiter = rateLimit({
+    windowMs: 60_000,
+    max: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Muitas curtidas em sequência. Aguarde um momento.' },
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'nilo' });
   });
 
-  app.get('/api/market/quotes', async (req, res) => {
+  app.get('/api/market/quotes', readLimiter, async (req, res) => {
     const rawTickers = typeof req.query.tickers === 'string' ? req.query.tickers : '';
     const requested = Array.from(
       new Set(
@@ -176,78 +353,125 @@ async function startServer() {
     }
 
     const quotes: Record<string, LiveQuoteResult> = {};
+    const unavailableTickers: string[] = [];
+
     for (let i = 0; i < requested.length; i += 3) {
       const batch = requested.slice(i, i + 3);
       const settled = await Promise.allSettled(
         batch.map((t, idx) => fetchB3Quote(t, i + idx))
       );
-      for (const item of settled) {
+      settled.forEach((item, idx) => {
+        const ticker = batch[idx];
         if (item.status === 'fulfilled' && item.value) {
           quotes[item.value.ticker] = item.value;
+        } else {
+          unavailableTickers.push(ticker);
         }
-      }
+      });
       if (i + 3 < requested.length) {
         await new Promise((r) => setTimeout(r, 60));
       }
     }
 
+    const hasStale = Object.values(quotes).some((q) => q.stale);
     res.json({
       quotes,
       fetchedAt: formatSaoPauloTimestamp(),
       count: Object.keys(quotes).length,
+      unavailableTickers,
+      providerUnavailable: unavailableTickers.length === requested.length || hasStale,
     });
   });
 
-  app.get('/api/me/state', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.get('/api/me/state', readLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!isSqlConfigured) {
+      res.status(503).json({ error: 'Nuvem indisponível' });
+      return;
+    }
     try {
       const user = req.user!;
-      res.set("Cache-Control","no-store");
+      await getOrCreateUser(user.uid, user.email, user.name);
       const saved = await getUserStateByUid(user.uid);
       res.json({
         state: saved ? saved.stateJson : null,
+        stateVersion: saved ? saved.stateVersion : 1,
         updatedAt: saved ? saved.updatedAt : null,
-        version: saved?.version ?? 0,
       });
     } catch {
-      res.status(500).json({ error: 'Não foi possível carregar os dados salvos.' });
+      res.status(503).json({ error: 'Nuvem indisponível' });
     }
   });
 
-  app.put('/api/me/state', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.put('/api/me/state', writeLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!isSqlConfigured) {
+      res.status(503).json({ error: 'Nuvem indisponível' });
+      return;
+    }
     try {
       const user = req.user!;
-      const body = req.body as { state?: unknown; version?: number };
-      const state = validateState(body?.state);
-      if (!state || !Number.isSafeInteger(body?.version) || body.version! < 0) {
+      const body = req.body as { state?: unknown; stateVersion?: unknown };
+      const parsedState = NiloStatePayloadSchema.safeParse(body?.state);
+      if (!parsedState.success) {
         res.status(400).json({ error: 'Estrutura de estado inválida.' });
         return;
       }
-      const saved = await upsertUserStateByUid(user.uid, user.email, user.name, state, body.version!);
-      if (!saved) { res.status(409).json({error: "Conflito de versão"}); return; }
-      res.json({ ok: true, updatedAt: saved.updatedAt, version: saved.version });
-    } catch {
-      res.status(500).json({ error: 'Não foi possível sincronizar os dados.' });
+
+      const serializedLength = Buffer.byteLength(JSON.stringify(parsedState.data), 'utf8');
+      if (serializedLength > 950_000) {
+        res.status(413).json({ error: 'Tamanho do estado excede o limite permitido.' });
+        return;
+      }
+
+      const clientVersion =
+        typeof body.stateVersion === 'number' && Number.isInteger(body.stateVersion)
+          ? body.stateVersion
+          : undefined;
+
+      const saved = await upsertUserStateByUid(
+        user.uid,
+        user.email,
+        user.name,
+        parsedState.data,
+        clientVersion
+      );
+      res.json({ ok: true, stateVersion: saved.stateVersion, updatedAt: saved.updatedAt });
+    } catch (err: unknown) {
+      const statusCode = (err as { statusCode?: number }).statusCode;
+      if (statusCode === 409) {
+        const currentSaved = await getUserStateByUid(req.user!.uid);
+        res.status(409).json({
+          error: 'Conflito de versão de estado: a nuvem possui alterações mais recentes.',
+          serverVersion: currentSaved ? currentSaved.stateVersion : 1,
+          serverState: currentSaved ? currentSaved.stateJson : null,
+          updatedAt: currentSaved ? currentSaved.updatedAt : null,
+        });
+        return;
+      }
+      res.status(503).json({ error: 'Nuvem indisponível' });
     }
   });
 
-  app.delete('/api/me/state', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.delete('/api/me/state', writeLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!isSqlConfigured) {
+      res.status(503).json({ error: 'Nuvem indisponível' });
+      return;
+    }
     try {
       const user = req.user!;
       await deleteUserAccountData(user.uid);
       res.json({ ok: true });
     } catch {
-      res.status(500).json({ error: 'Não foi possível excluir os dados na nuvem.' });
+      res.status(503).json({ error: 'Nuvem indisponível' });
     }
   });
 
-  app.get('/api/community/posts', async (req, res) => {
+  app.get('/api/community/posts', readLimiter, optionalAuth, async (req: AuthenticatedRequest, res) => {
+    if (!isSqlConfigured) {
+      res.status(503).json({ error: 'Nuvem indisponível' });
+      return;
+    }
     try {
-      res.set('Cache-Control','no-store');
-      let uid: string | undefined;
-      if (req.headers.authorization?.startsWith('Bearer ')) {
-        try { uid = (await getAdminAuth().verifyIdToken(req.headers.authorization.slice(7))).uid; } catch { res.status(401).json({error:'Sessão inválida'}); return; }
-      }
-      const rows = await listCommunityPosts(30, uid);
+      const rows = await listCommunityPosts(req.user?.uid);
       res.json({
         posts: rows.map((r) => ({
           id: `db_${r.id}`,
@@ -259,7 +483,7 @@ async function startServer() {
           createdAt: new Date(r.createdAt).toLocaleDateString('pt-BR'),
           content: r.content,
           likes: r.likes,
-          likedByMe: r.likedByMe,
+          likedByMe: r.userLiked,
           sharedAllocation: Array.isArray(r.sharedAllocationJson)
             ? r.sharedAllocationJson
             : undefined,
@@ -267,29 +491,29 @@ async function startServer() {
         })),
       });
     } catch {
-      res.status(500).json({ error: 'Não foi possível carregar a comunidade.' });
+      res.status(503).json({ error: 'Nuvem indisponível' });
     }
   });
 
-  app.post('/api/community/posts', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/community/posts', writeLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!isSqlConfigured) {
+      res.status(503).json({ error: 'Nuvem indisponível' });
+      return;
+    }
     try {
       const user = req.user!;
-      const body = req.body as {
-        content?: unknown;
-        group?: unknown;
-        authorName?: unknown;
-        sharedAllocation?: unknown;
-      };
+      const parsed = CreatePostSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message || 'Dados inválidos para publicação.',
+        });
+        return;
+      }
 
-      const content = typeof body.content === 'string' ? body.content.trim() : '';
-      const groupName = typeof body.group === 'string' ? body.group.trim() : 'Iniciantes';
-      const authorName =
-        typeof body.authorName === 'string' && body.authorName.trim()
-          ? body.authorName.trim().slice(0, 60)
-          : user.name;
+      const { content, group, nickname, sharedAllocation } = parsed.data;
 
-      if (!content || content.length > 1000) {
-        res.status(400).json({ error: 'Conteúdo deve ter entre 1 e 1000 caracteres.' });
+      if (nickname && RESERVED_NAME_PATTERN.test(nickname)) {
+        res.status(400).json({ error: 'Apelido contém termo reservado.' });
         return;
       }
 
@@ -301,26 +525,16 @@ async function startServer() {
         return;
       }
 
-      const sharedAllocation = Array.isArray(body.sharedAllocation)
-        ? body.sharedAllocation
-            .filter(
-              (item): item is { label: string; pct: number } =>
-                Boolean(item) &&
-                typeof item === 'object' &&
-                typeof (item as { label?: unknown }).label === 'string' &&
-                typeof (item as { pct?: unknown }).pct === 'number'
-            )
-            .slice(0, 10)
-        : null;
+      const authorName = resolveAuthorDisplayName(user.name, nickname);
 
       const created = await createCommunityPost({
         uid: user.uid,
         email: user.email,
         displayName: user.name,
         authorName,
-        groupName: groupName.slice(0, 60),
+        groupName: group,
         content,
-        sharedAllocation,
+        sharedAllocation: sharedAllocation ?? null,
       });
 
       res.status(201).json({
@@ -334,6 +548,7 @@ async function startServer() {
           createdAt: 'Agora',
           content: created.content,
           likes: created.likes,
+          likedByMe: false,
           sharedAllocation: Array.isArray(created.sharedAllocationJson)
             ? created.sharedAllocationJson
             : undefined,
@@ -341,32 +556,56 @@ async function startServer() {
         },
       });
     } catch {
-      res.status(500).json({ error: 'Erro ao publicar na comunidade.' });
+      res.status(503).json({ error: 'Nuvem indisponível' });
     }
   });
 
-  app.post('/api/community/posts/:id/like', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/community/posts/:id/like', likeLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (!isSqlConfigured) {
+      res.status(503).json({ error: 'Nuvem indisponível' });
+      return;
+    }
     try {
+      const user = req.user!;
       const rawId = String(req.params.id ?? '').replace(/^db_/, '');
       const postId = Number(rawId);
       if (!Number.isInteger(postId) || postId <= 0) {
         res.status(400).json({ error: 'Identificador inválido.' });
         return;
       }
-      if (typeof req.body?.liked !== "boolean") { res.status(400).json({error:"Informe liked booleano"}); return; }
-      const user = req.user!;
-      const updated = await setPostLike(user.uid, user.email, user.name, postId, req.body.liked);
-      if (!updated) {
+      const result = await togglePostLike(user.uid, user.email, user.name, postId);
+      if (!result) {
         res.status(404).json({ error: 'Publicação não encontrada.' });
         return;
       }
-      res.json(updated);
+      res.json({ likes: result.likes, likedByMe: result.userLiked });
     } catch {
-      res.status(500).json({ error: 'Erro ao registrar curtida.' });
+      res.status(503).json({ error: 'Nuvem indisponível' });
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint não encontrado.' });
+  });
+
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const raw = process.env.ASSETLINKS_SHA256 || '';
+    const sha256_cert_fingerprints = raw
+      ? raw.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+    res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: 'br.com.nilo.app',
+          sha256_cert_fingerprints,
+        },
+      },
+    ]);
+  });
+
+  if (!IS_PROD) {
     if (process.env.K_SERVICE && !process.env.DISABLE_HMR) {
       process.env.DISABLE_HMR = 'true';
     }
@@ -384,16 +623,35 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = path.resolve(import.meta.dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Nilo server listening on http://0.0.0.0:${PORT}`);
+    if (!isSqlConfigured) {
+      console.log(
+        '[Nilo] SQL_HOST não configurado — operando em modo local (rotas /api/me/state e /api/community/* responderão 503 Nuvem indisponível).'
+      );
+    }
   });
 }
 
-startServer();
+process.on('unhandledRejection', (reason) => {
+  console.error('[Nilo Server] unhandledRejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Nilo Server] uncaughtException:', err);
+});
+
+startServer().catch((err) => {
+  console.error('[Nilo Server] Erro ao iniciar servidor:', err);
+});
