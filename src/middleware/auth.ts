@@ -35,6 +35,7 @@ export async function requireAuth(
 
   try {
     const decoded = await adminAuth.verifyIdToken(idToken, true);
+    if (!decoded.email_verified && req.method !== 'DELETE') { res.status(403).json({error:'Verifique seu e-mail antes de acessar a nuvem.'}); return; }
     req.user = {
       uid: decoded.uid,
       email: typeof decoded.email === 'string' ? decoded.email : '',
