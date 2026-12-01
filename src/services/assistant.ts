@@ -75,7 +75,7 @@ export const localRuleBasedEngine = {
 
       return {
         title: `Gastos de ${firstName} em ${currentMonth}`,
-        text: `Neste mês, você já registrou um total de ${formatBRL(expenses)} em despesas para uma receita de ${formatBRL(income)}. O seu comprometimento de renda está em ${formatNumber(commitment, 1)}%.${extraTip}`,
+        text: `Neste mês, você já registrou um total de ${formatBRL(expenses)} em despesas para uma receita de ${formatBRL(income)}. O seu comprometimento de renda está em ${commitment === null ? 'indisponível (sem base salarial)' : formatNumber(commitment, 1) + '%'}.${extraTip}`,
         disclaimer: DISCLAIMER_FIXO,
         suggestedChips: [
           'Como está minha meta?',
