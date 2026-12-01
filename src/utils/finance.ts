@@ -638,7 +638,7 @@ export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string)
   const realizedMovement = totalIncomeRealized - expensesRealized - aportesRealized;
 
   const salaryBase = state.payslip.referenceMonth === monthYYYYMM ? netSalary + otherIncome : 0;
-  const salaryCommitmentPct = salaryBase > 0 ? (expensesPlanned / salaryBase) * 100 : 0;
+  const salaryCommitmentPct = salaryBase > 0 ? (expensesPlanned / salaryBase) * 100 : null;
 
   const essentialCategories = new Set([
     'Moradia',
@@ -710,13 +710,13 @@ export function calcCompoundInterest(
 export function calcPassiveIncomeCapital(
   targetMonthlyIncome: number,
   annualYieldPct: number
-): { neededCapital: number; annualIncome: number; reachable: boolean } {
+): { neededCapital: number | null; annualIncome: number; reachable: boolean } {
   const income = safeNonNeg(targetMonthlyIncome, 0);
   const dy = safeNum(annualYieldPct, 0);
   const annualIncome = income * 12;
   if (dy <= 0) {
     return {
-      neededCapital: income > 0 ? Number.POSITIVE_INFINITY : 0,
+      neededCapital: income > 0 ? null : 0,
       annualIncome,
       reachable: income <= 0,
     };
@@ -731,11 +731,11 @@ export function calcFinancialIndependence(
   currentEquity: number,
   monthlyAporte: number,
   realAnnualRatePct: number
-): { neededCapital: number; months: number; reachable: boolean } {
+): { neededCapital: number | null; months: number; reachable: boolean } {
   const target = safeNonNeg(targetMonthlyExpense, 0);
   const swr = safeNum(safeWithdrawalRatePct, 0);
   if (swr <= 0) {
-    return { neededCapital: target > 0 ? Number.POSITIVE_INFINITY : 0, months: 0, reachable: false };
+    return { neededCapital: target > 0 ? null : 0, months: 0, reachable: target === 0 };
   }
   const neededCapital = (target * 12) / (swr / 100);
   const initial = safeNonNeg(currentEquity, 0);
@@ -1031,7 +1031,7 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
   if (q.includes('finanças') || q.includes('financas') || q.includes('salário') || q.includes('salario') || q.includes('orçamento') || q.includes('orcamento')) {
     return {
       title: 'Organização Financeira do Mês',
-      answer: `No mês ${currentMonth}, suas receitas previstas somam ${formatBRL(cashflow.totalIncomePlanned)} e despesas previstas totalizam ${formatBRL(cashflow.expensesPlanned)}, resultando em comprometimento salarial de ${formatNumber(cashflow.salaryCommitmentPct, 1)}%. Saldo projetado após aportes previstos (${formatBRL(cashflow.aportesPlanned)}): ${formatBRL(cashflow.projectedBalance)}. Lembre-se que a movimentação registrada não substitui o saldo real do seu banco.`,
+      answer: `No mês ${currentMonth}, suas receitas previstas somam ${formatBRL(cashflow.totalIncomePlanned)} e despesas previstas totalizam ${formatBRL(cashflow.expensesPlanned)}, resultando em comprometimento salarial de ${formatSalaryCommitment(cashflow.salaryCommitmentPct, 1)}. Saldo projetado após aportes previstos (${formatBRL(cashflow.aportesPlanned)}): ${formatBRL(cashflow.projectedBalance)}. Lembre-se que a movimentação registrada não substitui o saldo real do seu banco.`,
       disclaimer,
     };
   }
@@ -1237,6 +1237,6 @@ export function calcTargetPriceForTargetYield(
 export function validatePortfolioTransactions(transactions: PortfolioTransaction[]): boolean {
   return validatePortfolioSellTransactions(transactions).valid;
 }
-export function formatSalaryCommitment(value: number, digits = 1): string {
-  return Number.isFinite(value) ? formatNumber(value, digits) + '%' : '—';
+export function formatSalaryCommitment(value: number | null, digits = 1): string {
+  return value !== null && Number.isFinite(value) ? formatNumber(value, digits) + '%' : 'Indisponível';
 }
