@@ -394,7 +394,7 @@ async function startServer() {
       const saved = await getUserStateByUid(user.uid);
       res.json({
         state: saved ? saved.stateJson : null,
-        stateVersion: saved ? saved.stateVersion : 1,
+        version: saved ? saved.version : 0,
         updatedAt: saved ? saved.updatedAt : null,
       });
     } catch {
@@ -409,7 +409,7 @@ async function startServer() {
     }
     try {
       const user = req.user!;
-      const body = req.body as { state?: unknown; stateVersion?: unknown };
+      const body = req.body as { state?: unknown; version?: unknown };
       const parsedState = NiloStatePayloadSchema.safeParse(body?.state);
       if (!parsedState.success) {
         res.status(400).json({ error: 'Estrutura de estado inválida.' });
@@ -422,10 +422,8 @@ async function startServer() {
         return;
       }
 
-      const clientVersion =
-        typeof body.stateVersion === 'number' && Number.isInteger(body.stateVersion)
-          ? body.stateVersion
-          : undefined;
+      const clientVersion = body.version;
+      if (typeof clientVersion !== 'number' || !Number.isInteger(clientVersion) || clientVersion < 0) { res.status(400).json({error:'Versão obrigatória'}); return; }
 
       const saved = await upsertUserStateByUid(
         user.uid,
@@ -434,14 +432,14 @@ async function startServer() {
         parsedState.data,
         clientVersion
       );
-      res.json({ ok: true, stateVersion: saved.stateVersion, updatedAt: saved.updatedAt });
+      res.json({ ok: true, version: saved.version, updatedAt: saved.updatedAt });
     } catch (err: unknown) {
       const statusCode = (err as { statusCode?: number }).statusCode;
       if (statusCode === 409) {
         const currentSaved = await getUserStateByUid(req.user!.uid);
         res.status(409).json({
           error: 'Conflito de versão de estado: a nuvem possui alterações mais recentes.',
-          serverVersion: currentSaved ? currentSaved.stateVersion : 1,
+          serverVersion: currentSaved ? currentSaved.version : 0,
           serverState: currentSaved ? currentSaved.stateJson : null,
           updatedAt: currentSaved ? currentSaved.updatedAt : null,
         });
