@@ -8,8 +8,8 @@
   },
   "scripts": {
     "dev": "vite --port 3000 --host 0.0.0.0",
-    "start": "vite preview --port 3000 --host 0.0.0.0",
-    "build": "vite build",
+    "start": "npm run server:start",
+    "build": "npm run server:build",
     "preview": "vite preview --port 3000 --host 0.0.0.0",
     "cap:sync": "VITE_CAPACITOR=true npm run build && npx cap sync android",
     "cap:open": "npx cap open android",
