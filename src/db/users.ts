@@ -1,7 +1,7 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from './index.ts';
-import { communityPosts, postLikes, userStates, users } from './schema.ts';
+import { communityPosts, communityLikes, userStates, users } from './schema.ts';
 
 function requireDb() {
   if (!db) {
@@ -59,7 +59,7 @@ export async function upsertUserStateByUid(
   email: string,
   displayName: string,
   stateJson: unknown,
-  clientVersion?: number
+  clientVersion: number
 ) {
   const database = requireDb();
   const user = await getOrCreateUser(uid, email, displayName);
@@ -72,7 +72,7 @@ export async function upsertUserStateByUid(
       .limit(1);
 
     if (existing.length === 0) {
-      if (typeof clientVersion === 'number' && clientVersion > 1) {
+      if (clientVersion !== 0) {
         const err = new Error('CONFLICT_VERSION');
         (err as unknown as { statusCode: number }).statusCode = 409;
         throw err;
@@ -82,14 +82,16 @@ export async function upsertUserStateByUid(
         .values({
           userId: user.id,
           stateJson,
-          stateVersion: 1,
+          version: 1,
           updatedAt: new Date(),
         })
+        .onConflictDoNothing({target: userStates.userId})
         .returning();
+      if (!created) throw Object.assign(new Error('CONFLICT_VERSION'), {statusCode:409});
       return created;
     }
 
-    const currentDbVersion = existing[0].stateVersion;
+    const currentDbVersion = existing[0].version;
     if (
       typeof clientVersion === 'number' &&
       Number.isInteger(clientVersion) &&
@@ -104,10 +106,10 @@ export async function upsertUserStateByUid(
       .update(userStates)
       .set({
         stateJson,
-        stateVersion: currentDbVersion + 1,
+        version: currentDbVersion + 1,
         updatedAt: new Date(),
       })
-      .where(and(eq(userStates.userId, user.id), eq(userStates.stateVersion, currentDbVersion)))
+      .where(and(eq(userStates.userId, user.id), eq(userStates.version, currentDbVersion)))
       .returning();
 
     if (updatedRows.length === 0) {
@@ -139,8 +141,8 @@ export async function listCommunityPosts(uid?: string) {
 
   const likes = await database
     .select()
-    .from(postLikes)
-    .where(eq(postLikes.userId, userRows[0].id));
+    .from(communityLikes)
+    .where(eq(communityLikes.userId, userRows[0].id));
 
   const likedPostIds = new Set(likes.map((l) => l.postId));
 
@@ -198,15 +200,15 @@ export async function togglePostLike(
 
     const existingLike = await tx
       .select()
-      .from(postLikes)
-      .where(and(eq(postLikes.userId, user.id), eq(postLikes.postId, postId)))
+      .from(communityLikes)
+      .where(and(eq(communityLikes.userId, user.id), eq(communityLikes.postId, postId)))
       .limit(1);
 
     let liked = false;
     if (existingLike.length > 0) {
       await tx
-        .delete(postLikes)
-        .where(and(eq(postLikes.userId, user.id), eq(postLikes.postId, postId)));
+        .delete(communityLikes)
+        .where(and(eq(communityLikes.userId, user.id), eq(communityLikes.postId, postId)));
       await tx
         .update(communityPosts)
         .set({
@@ -216,7 +218,7 @@ export async function togglePostLike(
       liked = false;
     } else {
       await tx
-        .insert(postLikes)
+        .insert(communityLikes)
         .values({ userId: user.id, postId })
         .onConflictDoNothing();
       await tx
@@ -247,7 +249,7 @@ export async function deleteUserAccountData(uid: string) {
   if (userRows.length > 0) {
     const userId = userRows[0].id;
     await database.transaction(async (tx) => {
-      await tx.delete(postLikes).where(eq(postLikes.userId, userId));
+      await tx.delete(communityLikes).where(eq(communityLikes.userId, userId));
       await tx.delete(userStates).where(eq(userStates.userId, userId));
       await tx.delete(communityPosts).where(eq(communityPosts.userId, userId));
       await tx.delete(users).where(eq(users.id, userId));
