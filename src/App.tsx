@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from './lib/firebase';
+import { readIndexedState, writeIndexedState, deleteIndexedState } from './services/indexedState';
 import { ChevronLeft } from 'lucide-react';
 import { FEATURES } from './config/features';
 import { INITIAL_STATE } from './data/initialState';
@@ -84,7 +85,8 @@ function applyQuotesMapToState(
 export default function App() {
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const activeUid = authSession?.uid ?? GUEST_UID;
-  const [authReady, setAuthReady] = useState(!auth);
+  const [authReady, setAuthReady] = useState(false);
+  const [storageError, setStorageError] = useState('');
   const [syncStatus, setSyncStatus] = useState('');
   const [remoteVersion, setRemoteVersion] = useState<number | null>(null);
   const [remoteConflict, setRemoteConflict] = useState(false);
@@ -101,18 +103,37 @@ export default function App() {
 
   useEffect(() => {
     clearAuthSession();
-    if (!auth) return;
-    return onAuthStateChanged(auth, user => {
+    let generation = 0;
+    let disposed = false;
+    const load = async (user: import('firebase/auth').User | null) => {
+      const ticket = ++generation;
+      setAuthReady(false);
       const uid = user?.uid ?? GUEST_UID;
+      let next = loadUserState(uid);
+      try {
+        const saved = await readIndexedState(uid);
+        // Keep legacy copy authoritative during transition: it may contain
+        // newer edits from an older installed application.
+        const legacy = localStorage.getItem('nilo_user_state_v1_' + uid) ??
+          (uid === GUEST_UID ? localStorage.getItem('nilo_app_state_v1') : null);
+        if (saved && !legacy) next = hydrateNiloState(saved);
+        if (!disposed && ticket === generation) setStorageError('');
+      } catch {
+        if (!disposed && ticket === generation) setStorageError('IndexedDB indisponível. Backup local preservado.');
+      }
+      if (disposed || ticket !== generation) return;
       setRemoteVersion(null); setRemoteConflict(false); setSyncStatus(''); baseline.current = '';
-      setState({ ...loadUserState(uid), theme: 'light' });
+      setState({ ...next, theme: 'light' });
       setAuthSession(user ? {
         uid: user.uid, name: user.displayName || 'Investidor',
         email: user.email || '', provider: user.providerData.some(p => p.providerId === 'google.com') ? 'google' : 'email',
         createdAt: new Date().toISOString(),
       } : null);
       setAuthReady(true);
-    });
+    };
+    const unsubscribe = auth ? onAuthStateChanged(auth, user => { void load(user); }) : undefined;
+    if (!auth) void load(null);
+    return () => { disposed = true; unsubscribe?.(); };
   }, []);
 
   const [activeTab, setActiveTab] = useState<MainTab>('inicio');
@@ -137,7 +158,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (authReady && (auth?.currentUser?.uid ?? GUEST_UID) === activeUid) saveUserState(activeUid, state);
+    if (authReady && (auth?.currentUser?.uid ?? GUEST_UID) === activeUid) {
+      saveUserState(activeUid, state);
+      void writeIndexedState(activeUid, state).catch(() => setStorageError('Não foi possível gravar no IndexedDB. Exporte um backup.'));
+    }
   }, [activeUid, state, authReady]);
 
   useEffect(() => {
@@ -580,6 +604,7 @@ export default function App() {
       const result = await deleteCloudState(activeUid);
       if (authSession && !result.ok) { setAuthError('Não foi possível excluir a conta remota.'); return; }
     }
+    try { await deleteIndexedState(activeUid); } catch { setAuthError('Não foi possível excluir o armazenamento local.'); return; }
     clearUserState(activeUid);
     if (auth) await signOut(auth);
     clearAuthSession();
@@ -755,9 +780,11 @@ export default function App() {
     );
   }
 
+  if (!authReady) return <div role="status" className="p-6">Carregando seus dados…</div>;
   return (
     <div className="min-h-screen bg-fundo text-texto flex flex-col">
       <OfflineBanner />
+      {storageError && <div role="alert" className="px-4 py-2 text-xs">{storageError}</div>}
       {syncStatus && <div role="status" className="px-4 py-2 text-xs text-petroleo">{syncStatus}</div>}
       {remoteConflict && <div className="px-4 py-2 flex gap-3"><button onClick={handleExportBackup}>Exportar backup local</button><button onClick={async () => { if (!authSession || !window.confirm('Restaurar a versão remota? Exporte o backup local antes.')) return; const uid=authSession.uid; const res=await fetchCloudState(uid); if (auth?.currentUser?.uid !== uid || !res.ok || !res.data?.state) return; const next={...hydrateNiloState(res.data.state), theme:'light' as const}; baseline.current=JSON.stringify(next); setState(next); setRemoteVersion(res.data.version); setRemoteConflict(false); setSyncStatus('Sincronizado.'); }}>Restaurar versão da nuvem</button></div>}
       <TopHeader
