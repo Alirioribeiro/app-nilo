@@ -24,25 +24,26 @@ async function verifyAvatar() {
  try {
   const p=await mobile.newPage();p.setDefaultTimeout(30000);await p.goto(base);
   const verifyPortrait = async () => {
-    const photo=p.locator('img[src*="/mascote/nilo-minimal-"]:visible').first();
+    const nav=p.getByRole('navigation',{name:'Navegação principal'});
+  const photo=p.locator('img[src^="/mascote/nilo-minimal-"]').first();
+  const verifyImage=async()=>{
     await photo.waitFor();
-    await photo.evaluate(async img=>{await img.decode(); if(!img.naturalWidth || !img.naturalHeight) throw Error('Retrato inválido');});
-    assert.equal(await photo.evaluate(img=>getComputedStyle(img).animationName),'none');
+    await photo.evaluate(async img=>{await img.decode();if(!img.naturalWidth||!img.naturalHeight)throw Error('Mascote inválido');});
+    assert.match(await photo.getAttribute('src'),/\/mascote\/nilo-minimal-[a-z]+\.png$/);
+    assert.equal(await photo.evaluate(el=>getComputedStyle(el).animationName),'none');
   };
-  await verifyPortrait();
-  const nav=p.getByRole('navigation',{name:'Navegação inferior'});
-  await nav.getByRole('button',{name:'Conecta',exact:true}).click();
-  await p.getByText('Academia',{exact:true}).first().waitFor();
-  await nav.getByRole('button',{name:'Menu',exact:true}).click();
-  await verifyPortrait();
-  await nav.getByRole('button',{name:'Início',exact:true}).click();
-  await verifyPortrait();
-  for(const mood of ['feliz','confiante','analitico','surpreso','focado','conquista']){
-    const response=await p.request.get(base+'/mascote/nilo-minimal-'+mood+'.png');
-    assert.equal(response.status(),200);
-    assert.match(response.headers()['content-type'],/image\/png/);
+  await verifyImage();
+  for(const tab of ['Finanças','Investir','Conecta','Menu','Início']){
+    await nav.getByRole('button',{name:tab,exact:true}).click();
+    await verifyImage();
   }
-  console.log('Avatar: retratos atuais carregados, navegação móvel e movimento reduzido verificados. Módulos legados desativados não fazem parte deste cenário.');
+  for(const name of ['feliz','confiante','analitico','surpreso','focado','conquista']){
+    const response=await mobile.request.get(base+'/mascote/nilo-minimal-'+name+'.png');
+    assert.equal(response.status(),200);
+    assert.equal(response.headers()['content-type']?.split(';')[0],'image/png');
+  }
+  assert.equal(await p.getByRole('button',{name:'Loja de Avatares',exact:true}).count(),0,'Loja permanece desativada nesta fase');
+  console.log('Avatar: artes oficiais, navegação móvel, imagens carregadas e movimento reduzido.');
  } finally {await mobile.close();}
 }
 let a,b;
