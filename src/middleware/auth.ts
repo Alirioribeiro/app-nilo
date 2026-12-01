@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { getAdminAuth } from '../lib/firebase-admin.ts';
+import { adminAuth } from '../lib/firebase-admin.ts';
 
 export interface AuthenticatedUser {
   uid: string;
@@ -34,7 +34,7 @@ export async function requireAuth(
   }
 
   try {
-    const decoded = await getAdminAuth().verifyIdToken(idToken);
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
     req.user = {
       uid: decoded.uid,
       email: typeof decoded.email === 'string' ? decoded.email : '',
@@ -61,7 +61,7 @@ export async function optionalAuth(
     const idToken = header.slice('Bearer '.length).trim();
     if (idToken) {
       try {
-        const decoded = await adminAuth.verifyIdToken(idToken);
+        const decoded = await adminAuth.verifyIdToken(idToken, true);
         req.user = {
           uid: decoded.uid,
           email: typeof decoded.email === 'string' ? decoded.email : '',
