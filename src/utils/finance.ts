@@ -637,7 +637,7 @@ export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string)
   const projectedBalance = totalIncomePlanned - expensesPlanned - aportesPlanned;
   const realizedMovement = totalIncomeRealized - expensesRealized - aportesRealized;
 
-  const salaryBase = netSalary + otherIncome;
+  const salaryBase = state.payslip.referenceMonth === monthYYYYMM ? netSalary + otherIncome : 0;
   const salaryCommitmentPct = salaryBase > 0 ? (expensesPlanned / salaryBase) * 100 : 0;
 
   const essentialCategories = new Set([
@@ -746,6 +746,7 @@ export function calcFinancialIndependence(
   }
 
   const cleanRealAnnual = safeNum(realAnnualRatePct, 0);
+  if (cleanRealAnnual <= -100) return { neededCapital, months: 0, reachable: false };
   if (cleanRealAnnual <= 0 && aporte <= 0) {
     return { neededCapital, months: 0, reachable: false };
   }
