@@ -1049,7 +1049,7 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
 
   return {
     title: 'Assistente Educativo Nilo (Motor por Regras)',
-    answer: `Posso ajudar você a interpretar sua reserva (${formatNumber(cashflow.emergencyMonths, 1)} meses), orçamento mensal (${formatNumber(cashflow.salaryCommitmentPct, 1)}% comprometido), indicadores fundamentalistas (Graham, Bazin, ROE, ROIC, P/VP), riscos da carteira (${formatBRL(portfolio.totalMarketValue)}) ou funcionamento das calculadoras. Experimente perguntar sobre "reserva", "carteira", "indicadores", "orçamento" ou "riscos".`,
+    answer: `Posso ajudar você a interpretar sua reserva (${formatNumber(cashflow.emergencyMonths, 1)} meses), orçamento mensal (${formatSalaryCommitment(cashflow.salaryCommitmentPct, 1)} comprometido), indicadores fundamentalistas (Graham, Bazin, ROE, ROIC, P/VP), riscos da carteira (${formatBRL(portfolio.totalMarketValue)}) ou funcionamento das calculadoras. Experimente perguntar sobre "reserva", "carteira", "indicadores", "orçamento" ou "riscos".`,
     disclaimer,
   };
 }
