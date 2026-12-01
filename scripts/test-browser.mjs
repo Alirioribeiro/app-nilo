@@ -72,9 +72,9 @@ try{
  // Deletion failure keeps auth and local state; the next successful request logs out.
  const blockDelete=async route=>route.request().method()==='DELETE'?route.fulfill({status:503,contentType:'application/json',body:'{}'}):route.continue();
  await page.route('**/api/me/state',blockDelete);
- await page.getByRole('button',{name:'Abrir menu da conta',exact:true}).click(); await page.getByRole('button',{name:'Conta Google & Nuvem',exact:true}).click();
+ await page.getByRole('button',{name:'Abrir perfil e privacidade',exact:true}).click(); await page.getByRole('button',{name:'Perfil Local e LGPD',exact:true}).click();
  const deleteBtn=page.getByRole('button',{name:/Excluir meus dados/});const confirm=page.getByRole('button',{name:'Confirmar exclusão'});
- await deleteBtn.click();await confirm.click();await page.getByText('Exclusão não confirmada. Dados locais preservados.',{exact:false}).or(page.getByText('Exclusão não confirmada. Dados e sessão preservados.',{exact:true})).first().waitFor();assert.ok((await get(a.token)).state);
+ await deleteBtn.click();await confirm.click();await page.getByText('Não foi possível excluir a conta remota.',{exact:true}).waitFor();await page.getByRole('button',{name:'Sair da conta',exact:true}).waitFor();assert.ok((await get(a.token)).state);
  await page.unroute('**/api/me/state',blockDelete);await deleteBtn.click();await confirm.click();
  await page.getByRole('button',{name:'Entrar com Google',exact:true}).waitFor();assert.equal((await fetch(base+'/api/me/state',{headers:{Authorization:`Bearer ${a.token}`}})).status,401);
  console.log('Navegador: visitante, troca de contas, reenvio após HTTP 503, conflito, restauração e exclusão confirmada.');
