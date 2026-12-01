@@ -138,7 +138,7 @@ export async function listCommunityPosts(limitOrUid?: number | string, explicitU
 
   const userRows = await database.select().from(users).where(eq(users.uid, uid)).limit(1);
   if (userRows.length === 0) {
-    return posts.map((p) => ({ ...p, userLiked: false }));
+    return posts.map((p) => ({ ...p, userLiked: false, likedByMe: false }));
   }
 
   const likes = await database
