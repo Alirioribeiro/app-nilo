@@ -52,6 +52,7 @@ jobs:
         run: npm ci
       - run: npm run lint
       - run: npm test
+      - run: npx --no-install tsx scripts/regression.ts
       - run: node scripts/test-avatar-assets.mjs
       - run: npm run build
       - run: npm run db:push
