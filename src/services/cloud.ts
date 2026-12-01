@@ -1,3 +1,4 @@
+import { auth } from '../lib/firebase';
 import { CommunityPost, NiloAppState } from '../types/nilo';
 import { CachedQuoteEntry, loadQuotesCache, saveQuotesCache } from './storage';
 
@@ -269,34 +270,30 @@ export async function fetchSingleQuoteWithCache(ticker: string): Promise<{
   };
 }
 
-export async function fetchCloudState(): Promise<CloudResponse<Partial<NiloAppState> | null>> {
-  if (!CLOUD_ENABLED) {
-    return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
-  }
-  if (!isOnline()) {
-    return { ok: false, reason: 'offline', message: 'Sem conexão' };
-  }
-  return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+type RemoteState = { state: Partial<NiloAppState> | null; version: number };
+async function accountRequest<T>(method: string, uid: string, body?: unknown): Promise<CloudResponse<T>> {
+  if (!CLOUD_ENABLED) return {ok:false,reason:'disabled',message:'Nuvem desativada'};
+  if (!isOnline()) return {ok:false,reason:'offline',message:'Sem conexão'};
+  const user = auth?.currentUser;
+  if (!user || user.uid !== uid) return {ok:false,reason:'error',message:'Sessão alterada'};
+  try {
+    const token = await user.getIdToken();
+    if (auth?.currentUser?.uid !== uid) throw new Error('Sessão alterada');
+    const response = await fetch('/api/me/state', {method, headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}, body:body === undefined ? undefined : JSON.stringify(body), cache:'no-store', signal:AbortSignal.timeout(15000)});
+    if (auth?.currentUser?.uid !== uid) throw new Error('Sessão alterada');
+    if (response.status === 409) return {ok:false,reason:'error',message:'Conflito: exporte seus dados antes de restaurar a nuvem.'};
+    if (!response.ok) return {ok:false,reason:'error',message:'Operação não confirmada ('+response.status+')'};
+    return {ok:true,reason:'ok',message:'Sincronizado.',data:await response.json() as T};
+  } catch { return {ok:false,reason:'error',message:'Operação não confirmada. Dados locais preservados.'}; }
 }
-
-export async function syncCloudState(_state: NiloAppState): Promise<CloudResponse> {
-  if (!CLOUD_ENABLED) {
-    return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
-  }
-  if (!isOnline()) {
-    return { ok: false, reason: 'offline', message: 'Sem conexão' };
-  }
-  return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+export function fetchCloudState(uid = auth?.currentUser?.uid ?? '') {
+  return accountRequest<RemoteState>('GET',uid);
 }
-
-export async function deleteCloudState(): Promise<CloudResponse> {
-  if (!CLOUD_ENABLED) {
-    return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
-  }
-  if (!isOnline()) {
-    return { ok: false, reason: 'offline', message: 'Sem conexão' };
-  }
-  return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+export function syncCloudState(state: NiloAppState, uid: string, version: number) {
+  return accountRequest<{version:number}>('PUT',uid,{state,version});
+}
+export function deleteCloudState(uid = auth?.currentUser?.uid ?? '') {
+  return accountRequest('DELETE',uid);
 }
 
 export async function fetchCommunityPosts(): Promise<CloudResponse<CommunityPost[]>> {
