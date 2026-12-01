@@ -23,23 +23,33 @@ async function verifyAvatar() {
  const mobile=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block',reducedMotion:'reduce'});
  try {
   const p=await mobile.newPage();p.setDefaultTimeout(30000);await p.goto(base);
-  const photo=p.locator('.nilo-avatar-image').first();await photo.waitFor();
-  await p.waitForFunction(()=>{const img=document.querySelector('.nilo-avatar-image');return img?.complete&&img.naturalWidth===512;});
-  const source=await photo.getAttribute('src');assert.ok(source?.includes('idle'));
-  assert.equal(await p.locator('.nilo-avatar-float').first().evaluate(el=>getComputedStyle(el).animationName),'none');
-  const nav=p.getByRole('navigation',{name:'Navegação principal'});
-  await nav.getByRole('button',{name:'Conecta',exact:true}).click();await p.getByRole('button',{name:'Jornada',exact:true}).click();
-  assert.equal(await photo.getAttribute('src'),source);
-  await nav.getByRole('button',{name:'Menu',exact:true}).click();await p.getByRole('button',{name:/Meu Avatar.*Personalize/}).click();
-  assert.equal(await photo.getAttribute('src'),source);
-  await p.getByRole('button',{name:'Loja de Avatares',exact:true}).click();
-  const owl=p.locator('article').filter({has:p.getByRole('heading',{name:'Nilo (Padrão)',exact:true})});
-  assert.equal(await owl.locator('.nilo-avatar-image').getAttribute('src'),source);
-  const bull=p.locator('article').filter({has:p.getByRole('heading',{name:'Touro Investidor',exact:true})});
-  assert.notEqual(await bull.locator('.nilo-avatar-image').getAttribute('src'),source);
-  await bull.getByRole('button',{name:'Experimentar',exact:true}).click();
-  await nav.getByRole('button',{name:'Início',exact:true}).click();assert.equal(await photo.getAttribute('src'),source);
-  console.log('Avatar: mesma imagem entre telas, prévia sem equipar, movimento reduzido.');
+    const nav=p.getByRole('navigation',{name:'Navegação inferior'});
+  const photo=p.locator('img[src^="/mascote/nilo-minimal-"]').first();
+  const verifyImage=async()=>{
+    await photo.waitFor();
+    await photo.evaluate(async img=>{await img.decode();if(!img.naturalWidth||!img.naturalHeight)throw Error('Mascote inválido');});
+    assert.match(await photo.getAttribute('src'),/\/mascote\/nilo-minimal-[a-z]+\.png$/);
+    assert.equal(await photo.evaluate(el=>getComputedStyle(el).animationName),'none');
+  };
+  await verifyImage();
+  for(const tab of ['Finanças','Investir','Academia','Início']){
+    await nav.getByRole('button',{name:tab,exact:true}).click();
+    assert.equal(await nav.getByRole('button',{name:tab,exact:true}).getAttribute('aria-current'),'page');
+    await verifyImage();
+  }
+  const menu=p.getByRole('button',{name:'Abrir Menu',exact:true});
+  await menu.click();
+  assert.equal(await menu.getAttribute('aria-current'),'page');
+  await verifyImage();
+  assert.equal(await p.getByRole('button',{name:'Loja de Avatares',exact:true}).count(),0);
+  await nav.getByRole('button',{name:'Início',exact:true}).click();
+  for(const name of ['feliz','confiante','analitico','surpreso','focado','conquista']){
+    const response=await mobile.request.get(base+'/mascote/nilo-minimal-'+name+'.png');
+    assert.equal(response.status(),200);
+    assert.equal(response.headers()['content-type']?.split(';')[0],'image/png');
+  }
+  assert.equal(await p.getByRole('button',{name:'Loja de Avatares',exact:true}).count(),0,'Loja permanece desativada nesta fase');
+  console.log('Avatar: artes oficiais, navegação móvel, imagens carregadas e movimento reduzido.');
  } finally {await mobile.close();}
 }
 let a,b;
@@ -62,10 +72,10 @@ try{
  // Deletion failure keeps auth and local state; the next successful request logs out.
  const blockDelete=async route=>route.request().method()==='DELETE'?route.fulfill({status:503,contentType:'application/json',body:'{}'}):route.continue();
  await page.route('**/api/me/state',blockDelete);
- await page.getByRole('button',{name:'Abrir menu da conta',exact:true}).click(); await page.getByRole('button',{name:'Conta Google & Nuvem',exact:true}).click();
+ await page.getByRole('button',{name:'Abrir perfil e privacidade',exact:true}).click(); await page.getByRole('button',{name:'Perfil Local e LGPD',exact:true}).click();
  const deleteBtn=page.getByRole('button',{name:/Excluir meus dados/});const confirm=page.getByRole('button',{name:'Confirmar exclusão'});
- await deleteBtn.click();await confirm.click();await page.getByText('Exclusão não confirmada. Dados locais preservados.',{exact:false}).or(page.getByText('Exclusão não confirmada. Dados e sessão preservados.',{exact:true})).first().waitFor();assert.ok((await get(a.token)).state);
+ await deleteBtn.click();await confirm.click();await page.getByText('Não foi possível excluir a conta remota.',{exact:true}).waitFor();await page.getByRole('button',{name:'Sair da conta',exact:true}).waitFor();assert.ok((await get(a.token)).state);
  await page.unroute('**/api/me/state',blockDelete);await deleteBtn.click();await confirm.click();
- await page.getByRole('button',{name:'Entrar com Google',exact:true}).waitFor();assert.equal((await get(a.token)).state,null);
+ await page.getByRole('button',{name:'Entrar com Google',exact:true}).waitFor();assert.equal((await fetch(base+'/api/me/state',{headers:{Authorization:`Bearer ${a.token}`}})).status,401);
  console.log('Navegador: visitante, troca de contas, reenvio após HTTP 503, conflito, restauração e exclusão confirmada.');
 }catch(e){await page.screenshot({path:'/tmp/nilo-browser-failure.png',fullPage:true}).catch(()=>{});throw e;}finally{for(const u of [a,b])if(u)await fetch(base+'/api/me/state',{method:'DELETE',headers:{Authorization:`Bearer ${u.token}`}}).catch(()=>{});await browser.close();}

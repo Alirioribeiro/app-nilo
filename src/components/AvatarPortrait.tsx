@@ -122,7 +122,7 @@ interface FullAvatarProps {
   preferPortrait?: boolean;
 }
 
-export const MascotAvatarSVG: React.FC<FullAvatarProps> = ({
+export const MascotAvatarPortrait: React.FC<FullAvatarProps> = ({
   size = 'md',
   celebrating = false,
   mood,

@@ -1,4 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { auth } from './lib/firebase';
+import { readIndexedState, writeIndexedState, deleteIndexedState } from './services/indexedState';
 import { ChevronLeft } from 'lucide-react';
 import { FEATURES } from './config/features';
 import { INITIAL_STATE } from './data/initialState';
@@ -27,11 +30,9 @@ import {
   clearAuthSession,
   clearUserState,
   hydrateNiloState,
-  loadAuthSession,
   loadQuotesCache,
   loadUserState,
   saveUserState,
-  startLocalProfileSession,
 } from './services/storage';
 import {
   CLOUD_ENABLED,
@@ -82,15 +83,58 @@ function applyQuotesMapToState(
 }
 
 export default function App() {
-  const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadAuthSession());
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const activeUid = authSession?.uid ?? GUEST_UID;
+  const [authReady, setAuthReady] = useState(false);
+  const [storageError, setStorageError] = useState('');
+  const [syncStatus, setSyncStatus] = useState('');
+  const [remoteVersion, setRemoteVersion] = useState<number | null>(null);
+  const [remoteConflict, setRemoteConflict] = useState(false);
+  const syncing = useRef(false);
+  const baseline = useRef('');
+  const [retry, setRetry] = useState(0);
 
   const [state, setState] = useState<NiloAppState>(() => {
-    const initialUid = loadAuthSession()?.uid ?? GUEST_UID;
+    const initialUid = GUEST_UID;
     const loaded = loadUserState(initialUid);
     const cachedQuotes = loadQuotesCache();
     return applyQuotesMapToState({ ...loaded, theme: 'light' }, cachedQuotes.quotes);
   });
+
+  useEffect(() => {
+    clearAuthSession();
+    let generation = 0;
+    let disposed = false;
+    const load = async (user: import('firebase/auth').User | null) => {
+      const ticket = ++generation;
+      setAuthReady(false);
+      const uid = user?.uid ?? GUEST_UID;
+      let next = loadUserState(uid);
+      try {
+        const saved = await readIndexedState(uid);
+        // Keep legacy copy authoritative during transition: it may contain
+        // newer edits from an older installed application.
+        const legacy = localStorage.getItem('nilo_user_state_v1_' + uid) ??
+          (uid === GUEST_UID ? localStorage.getItem('nilo_app_state_v1') : null);
+        if (saved && !legacy) next = hydrateNiloState(saved);
+        if (!disposed && ticket === generation) setStorageError('');
+      } catch {
+        if (!disposed && ticket === generation) setStorageError('IndexedDB indisponível. Backup local preservado.');
+      }
+      if (disposed || ticket !== generation) return;
+      setRemoteVersion(null); setRemoteConflict(false); setSyncStatus(''); baseline.current = '';
+      setState({ ...next, theme: 'light' });
+      setAuthSession(user ? {
+        uid: user.uid, name: user.displayName || 'Investidor',
+        email: user.email || '', provider: user.providerData.some(p => p.providerId === 'google.com') ? 'google' : 'email',
+        createdAt: new Date().toISOString(),
+      } : null);
+      setAuthReady(true);
+    };
+    const unsubscribe = auth ? onAuthStateChanged(auth, user => { void load(user); }) : undefined;
+    if (!auth) void load(null);
+    return () => { disposed = true; unsubscribe?.(); };
+  }, []);
 
   const [activeTab, setActiveTab] = useState<MainTab>('inicio');
   const [financasSubTab, setFinancasSubTab] = useState<FinancasSubTab>('visao');
@@ -114,29 +158,66 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    saveUserState(activeUid, state);
-  }, [activeUid, state]);
-
-  useEffect(() => {
-    if (!CLOUD_ENABLED) return;
-    if (authSession) {
-      fetchCloudState()
-        .then((res) => {
-          if (res.ok && res.data && typeof res.data === 'object') {
-            setState({ ...hydrateNiloState(res.data), theme: 'light' });
-          }
-        })
-        .catch(() => {});
+    if (authReady && (auth?.currentUser?.uid ?? GUEST_UID) === activeUid) {
+      saveUserState(activeUid, state);
+      void writeIndexedState(activeUid, state).catch(() => setStorageError('Não foi possível gravar no IndexedDB. Exporte um backup.'));
     }
-  }, [authSession]);
+  }, [activeUid, state, authReady]);
 
   useEffect(() => {
-    if (!CLOUD_ENABLED || !authSession) return;
-    const timer = setTimeout(() => {
-      void syncCloudState(state);
+    if (!CLOUD_ENABLED || !authSession || !authReady || remoteVersion !== null || remoteConflict) return;
+    const uid = authSession.uid;
+    let cancelled = false;
+    void fetchCloudState(uid).then(res => {
+      if (cancelled || auth?.currentUser?.uid !== uid) return;
+      if (!res.ok || !res.data) { setSyncStatus(res.message); return; }
+      const remote = res.data.state;
+      if (remote && JSON.stringify({ ...hydrateNiloState(remote), theme: 'light' }) !== JSON.stringify(stateRef.current)) {
+        setRemoteConflict(true);
+        setSyncStatus('Dados locais e remotos diferentes. Exporte o backup antes de restaurar a nuvem.');
+        return;
+      }
+      baseline.current = remote ? JSON.stringify(stateRef.current) : '';
+      setRemoteVersion(res.data.version);
+      setSyncStatus(remote ? 'Sincronizado.' : 'Sincronização inicial pendente.');
+    });
+    return () => { cancelled = true; };
+  }, [authSession, authReady, remoteVersion, remoteConflict, retry]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setRetry(v => v + 1), 15000);
+    const online = () => setRetry(v => v + 1);
+    window.addEventListener('online', online);
+    return () => { clearInterval(timer); window.removeEventListener('online', online); };
+  }, []);
+
+  useEffect(() => {
+    if (!CLOUD_ENABLED || !authReady || !authSession || remoteVersion === null || remoteConflict || syncing.current) return;
+    const uid = authSession.uid;
+    const snapshot = JSON.stringify(state);
+    if (snapshot === baseline.current) return;
+    const timer = setTimeout(async () => {
+      if (syncing.current || auth?.currentUser?.uid !== uid) return;
+      syncing.current = true;
+      try {
+        const res = await syncCloudState(state, uid, remoteVersion);
+        if (auth?.currentUser?.uid !== uid) return;
+        if (res.ok && res.data) {
+          baseline.current = snapshot;
+          setRemoteVersion(res.data.version);
+          setSyncStatus('Sincronizado.');
+        } else {
+          if (res.message.startsWith('Conflito')) {
+            setRemoteConflict(true);
+            setSyncStatus(res.message);
+          } else {
+            setSyncStatus('Sincronização pendente. Nova tentativa automática.');
+          }
+        }
+      } finally { syncing.current = false; }
     }, 1200);
     return () => clearTimeout(timer);
-  }, [state, authSession]);
+  }, [state, authSession, authReady, remoteVersion, remoteConflict, retry]);
 
   const refreshMarketQuotes = async () => {
     const b3Tickers = stateRef.current.assets
@@ -509,28 +590,30 @@ export default function App() {
     }));
   };
 
-  const handleSaveLocalProfile = async (name: string, email?: string) => {
-    setAuthError('');
-    const { session, state: nextState } = startLocalProfileSession(name, email);
-    setAuthSession(session);
-    setState({ ...nextState, theme: 'light' });
+  const handleSaveLocalProfile = async (_name: string, _email?: string) => {
+    setAuthModalOpen(false);
   };
 
   const handleSignOutLocal = async () => {
     setAuthError('');
+    if (auth) await signOut(auth);
     clearAuthSession();
     setAuthSession(null);
+    setState({ ...loadUserState(GUEST_UID), theme: 'light' });
   };
 
   const handleDeleteAllAccountData = async () => {
     setAuthError('');
-    if (CLOUD_ENABLED) {
-      await deleteCloudState();
+    if (authSession) {
+      const result = await deleteCloudState(activeUid);
+      if (authSession && !result.ok) { setAuthError('Não foi possível excluir a conta remota.'); return; }
     }
+    try { await deleteIndexedState(activeUid); } catch { setAuthError('Não foi possível excluir o armazenamento local.'); return; }
     clearUserState(activeUid);
+    if (auth) await signOut(auth);
     clearAuthSession();
     setAuthSession(null);
-    setState(INITIAL_STATE);
+    setState({ ...loadUserState(GUEST_UID), theme: 'light' });
   };
 
   const handleCompleteLessonQuiz = (lesson: AcademyLesson) => {
@@ -701,9 +784,13 @@ export default function App() {
     );
   }
 
+  if (!authReady) return <div role="status" className="p-6">Carregando seus dados…</div>;
   return (
     <div className="min-h-screen bg-fundo text-texto flex flex-col">
       <OfflineBanner />
+      {storageError && <div role="alert" className="px-4 py-2 text-xs">{storageError}</div>}
+      {syncStatus && <div role="status" className="px-4 py-2 text-xs text-petroleo">{syncStatus}</div>}
+      {remoteConflict && <div className="px-4 py-2 flex gap-3"><button onClick={handleExportBackup}>Exportar backup local</button><button onClick={async () => { if (!authSession || !window.confirm('Restaurar a versão remota? Exporte o backup local antes.')) return; const uid=authSession.uid; const res=await fetchCloudState(uid); if (auth?.currentUser?.uid !== uid || !res.ok || !res.data?.state) return; const next={...hydrateNiloState(res.data.state), theme:'light' as const}; baseline.current=JSON.stringify(next); setState(next); setRemoteVersion(res.data.version); setRemoteConflict(false); setSyncStatus('Sincronizado.'); }}>Restaurar versão da nuvem</button></div>}
       <TopHeader
         activeTab={activeTab}
         onSelectTab={(t, sub) => navigateToTab(t, sub)}

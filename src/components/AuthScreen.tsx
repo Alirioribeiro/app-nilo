@@ -1,3 +1,5 @@
+import { signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification } from 'firebase/auth';
+import { auth, googleAuthProvider } from '../lib/firebase';
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -47,6 +49,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const online = useOnlineStatus();
   const [name, setName] = useState(defaultName);
   const [email, setEmail] = useState(defaultEmail);
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -61,6 +65,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   if (!open) return null;
 
   const cloudLabel = !online ? 'Sem conexão' : CLOUD_ENABLED ? 'Nuvem ativa' : 'Disponível em breve';
+
+  const authenticate = async (mode: 'google' | 'login' | 'register' | 'reset') => {
+    if (!auth || !online || saving) return;
+    setSaving(true); setMessage('');
+    try {
+      if (mode === 'google' && googleAuthProvider) await signInWithPopup(auth, googleAuthProvider);
+      else if (mode === 'login') await signInWithEmailAndPassword(auth, email.trim(), password);
+      else if (mode === 'register') {
+        const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        await sendEmailVerification(result.user);
+        setMessage('Confira seu e-mail para verificar a conta.');
+      } else if (mode === 'reset') {
+        await sendPasswordResetEmail(auth, email.trim());
+        setMessage('Se a conta existir, confira seu e-mail.');
+      }
+    } catch { setMessage('Não foi possível concluir. Confira os dados e tente novamente.'); }
+    finally { setSaving(false); setPassword(''); }
+  };
 
   const handleLocalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,7 +131,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 Nilo Finanças & Investimentos
               </span>
               <h2 className="font-display text-xl font-bold leading-tight mt-0.5 text-petroleo">
-                {authUser ? `Olá, ${authUser.displayName}` : 'Perfil Local no Aparelho'}
+                {authUser ? `Olá, ${authUser.displayName}` : 'Entrar no Nilo'}
               </h2>
               <p className="text-xs text-texto-secundario mt-0.5">
                 Modo local e offline-first · Nuvem e login Google: {cloudLabel}.
@@ -124,7 +146,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div className="nilo-cartao p-4 space-y-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-petroleo">
                   <CheckCircle2 className="w-4 h-4 text-positivo shrink-0" />
-                  <span>Perfil local ativo neste aparelho</span>
+                  <span>Conta Firebase ativa neste aparelho</span>
                 </div>
                 <p className="text-xs text-texto-secundario break-all">
                   {authUser.email}
@@ -160,7 +182,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   className="nilo-botao min-h-[44px] px-4 rounded-full bg-petroleo text-superficie text-xs font-bold flex items-center justify-center gap-2 hover:bg-petroleo-medio transition-colors"
                 >
                   <LogOut className="w-4 h-4" />
-                  Alternar Perfil Local
+                  Sair da conta
                 </button>
               </div>
 
@@ -225,7 +247,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div className="flex items-start gap-2.5">
                   <Lock className="w-4 h-4 text-acao shrink-0 mt-0.5" />
                   <span>
-                    <strong>Privacidade LGPD:</strong> nenhum dado financeiro sai do dispositivo sem sua exportação manual.
+                    <strong>Privacidade LGPD:</strong> dados do visitante ficam no dispositivo; contas podem sincronizar quando habilitado.
                   </span>
                 </div>
               </div>
@@ -248,12 +270,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </p>
               )}
 
+              {auth && online && (
+                <div className="nilo-cartao p-4 space-y-3">
+                  <input type="email" autoComplete="email" aria-label="E-mail da conta" value={email} onChange={e => setEmail(e.target.value)} className="w-full min-h-[44px] px-3 border rounded-xl" placeholder="E-mail" />
+                  <input type="password" autoComplete="current-password" aria-label="Senha" value={password} onChange={e => setPassword(e.target.value)} className="w-full min-h-[44px] px-3 border rounded-xl" placeholder="Senha" />
+                  {(['login','register','google','reset'] as const).map(mode => (
+                    <button key={mode} type="button" disabled={saving || !lgpdAccepted} onClick={() => void authenticate(mode)} className="nilo-botao w-full min-h-[44px] rounded-full border border-divisor text-petroleo">
+                      {{login:'Entrar',register:'Criar conta',google:'Entrar com Google',reset:'Recuperar senha'}[mode]}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {message && <p role="status" className="text-xs">{message}</p>}
               <form
                 onSubmit={(e) => void handleLocalSubmit(e)}
                 className="nilo-cartao p-4 space-y-2.5"
               >
                 <p className="text-xs font-bold text-petroleo">
-                  Identificação do perfil local (sem senha)
+                  Continuar como visitante (sem conta)
                 </p>
                 <input
                   type="text"
@@ -278,7 +312,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   className="nilo-botao w-full min-h-[44px] px-4 rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-55 transition-colors"
                 >
                   <UserCheck className="w-4 h-4" />
-                  {saving ? 'Salvando...' : 'Ativar Perfil Local'}
+                  {saving ? 'Salvando...' : 'Continuar offline'}
                 </button>
               </form>
 

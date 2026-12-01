@@ -8,8 +8,8 @@
   },
   "scripts": {
     "dev": "vite --port 3000 --host 0.0.0.0",
-    "start": "vite preview --port 3000 --host 0.0.0.0",
-    "build": "vite build",
+    "start": "npm run server:start",
+    "build": "npm run server:build",
     "preview": "vite preview --port 3000 --host 0.0.0.0",
     "cap:sync": "VITE_CAPACITOR=true npm run build && npx cap sync android",
     "cap:open": "npx cap open android",
@@ -22,7 +22,8 @@
     "test": "tsx scripts/audit-finance.ts && tsx scripts/unit-tests-finance.ts",
     "test:unit": "tsx scripts/unit-tests-finance.ts",
     "db:generate": "drizzle-kit generate --config src/db/drizzle.config.ts",
-    "db:push": "drizzle-kit push --config src/db/drizzle.config.ts"
+    "db:push": "drizzle-kit push --config src/db/drizzle.config.ts",
+    "test:db": "tsx scripts/test-db.ts"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",

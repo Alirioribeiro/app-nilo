@@ -227,3 +227,8 @@
 @media (prefers-reduced-motion: reduce) {
   .nilo-avatar-motion *, .nilo-avatar-touch-motion:active { animation: none !important; transition: none !important; transform: none !important; filter: none !important; }
 }
+
+/* Keep the Firebase emulator warning visible without blocking mobile navigation. */
+.firebase-emulator-warning {
+  pointer-events: none;
+}
