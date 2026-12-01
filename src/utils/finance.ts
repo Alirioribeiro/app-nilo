@@ -1232,3 +1232,10 @@ export function calcTargetPriceForTargetYield(
 }
 
 
+
+export function validatePortfolioTransactions(transactions: PortfolioTransaction[]): boolean {
+  return validatePortfolioSellTransactions(transactions).valid;
+}
+export function formatSalaryCommitment(value: number, digits = 1): string {
+  return Number.isFinite(value) ? formatNumber(value, digits) + '%' : '—';
+}
