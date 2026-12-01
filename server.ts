@@ -288,6 +288,7 @@ async function startServer() {
           imgSrc: ["'self'", 'data:', 'blob:', 'https://*.googleusercontent.com'],
           connectSrc: [
             "'self'",
+            ...(!IS_PROD && process.env.NILO_TEST_DB === '1' && process.env.FIREBASE_PROJECT_ID === 'demo-nilo' && process.env.FIREBASE_AUTH_EMULATOR_HOST === '127.0.0.1:9099' ? ['http://127.0.0.1:9099'] : []),
             'https://identitytoolkit.googleapis.com',
             'https://securetoken.googleapis.com',
             'https://www.googleapis.com',
