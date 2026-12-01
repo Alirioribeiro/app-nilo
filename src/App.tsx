@@ -207,8 +207,12 @@ export default function App() {
           setRemoteVersion(res.data.version);
           setSyncStatus('Sincronizado.');
         } else {
-          if (res.message.startsWith('Conflito')) setRemoteConflict(true);
-          setSyncStatus(res.message);
+          if (res.message.startsWith('Conflito')) {
+            setRemoteConflict(true);
+            setSyncStatus(res.message);
+          } else {
+            setSyncStatus('Sincronização pendente. Nova tentativa automática.');
+          }
         }
       } finally { syncing.current = false; }
     }, 1200);
