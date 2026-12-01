@@ -23,7 +23,7 @@ async function verifyAvatar() {
  const mobile=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block',reducedMotion:'reduce'});
  try {
   const p=await mobile.newPage();p.setDefaultTimeout(30000);await p.goto(base);
-    const nav=p.getByRole('navigation',{name:'Navegação principal'});
+    const nav=p.getByRole('navigation',{name:'Navegação inferior'});
   const photo=p.locator('img[src^="/mascote/nilo-minimal-"]').first();
   const verifyImage=async()=>{
     await photo.waitFor();
@@ -32,10 +32,17 @@ async function verifyAvatar() {
     assert.equal(await photo.evaluate(el=>getComputedStyle(el).animationName),'none');
   };
   await verifyImage();
-  for(const tab of ['Finanças','Investir','Conecta','Menu','Início']){
+  for(const tab of ['Finanças','Investir','Academia','Início']){
     await nav.getByRole('button',{name:tab,exact:true}).click();
+    assert.equal(await nav.getByRole('button',{name:tab,exact:true}).getAttribute('aria-current'),'page');
     await verifyImage();
   }
+  const menu=p.getByRole('button',{name:'Abrir Menu',exact:true});
+  await menu.click();
+  assert.equal(await menu.getAttribute('aria-current'),'page');
+  await verifyImage();
+  assert.equal(await p.getByRole('button',{name:'Loja de Avatares',exact:true}).count(),0);
+  await nav.getByRole('button',{name:'Início',exact:true}).click();
   for(const name of ['feliz','confiante','analitico','surpreso','focado','conquista']){
     const response=await mobile.request.get(base+'/mascote/nilo-minimal-'+name+'.png');
     assert.equal(response.status(),200);
