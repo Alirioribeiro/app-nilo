@@ -1,6 +1,6 @@
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type Auth } from 'firebase-admin/auth';
-import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+
 
 let adminAuthInstance: Auth | null = null;
 
@@ -9,7 +9,7 @@ try {
     getApps().length > 0
       ? getApps()[0]
       : initializeApp({
-          projectId: firebaseConfig.projectId,
+          projectId: process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT,
         });
   adminAuthInstance = getAuth(adminApp);
 } catch (err) {
