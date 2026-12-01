@@ -179,7 +179,7 @@ export default function App() {
       }
       baseline.current = remote ? JSON.stringify(stateRef.current) : '';
       setRemoteVersion(res.data.version);
-      setSyncStatus('Sincronizado.');
+      setSyncStatus(remote ? 'Sincronizado.' : 'Sincronização inicial pendente.');
     });
     return () => { cancelled = true; };
   }, [authSession, authReady, remoteVersion, remoteConflict, retry]);
