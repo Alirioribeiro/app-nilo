@@ -22,7 +22,8 @@
     "test": "tsx scripts/audit-finance.ts && tsx scripts/unit-tests-finance.ts",
     "test:unit": "tsx scripts/unit-tests-finance.ts",
     "db:generate": "drizzle-kit generate --config src/db/drizzle.config.ts",
-    "db:push": "drizzle-kit push --config src/db/drizzle.config.ts"
+    "db:push": "drizzle-kit push --config src/db/drizzle.config.ts",
+    "test:db": "tsx scripts/test-db.ts"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.3",
