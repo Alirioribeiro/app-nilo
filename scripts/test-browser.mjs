@@ -23,23 +23,26 @@ async function verifyAvatar() {
  const mobile=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block',reducedMotion:'reduce'});
  try {
   const p=await mobile.newPage();p.setDefaultTimeout(30000);await p.goto(base);
-  const photo=p.locator('.nilo-avatar-image').first();await photo.waitFor();
-  await p.waitForFunction(()=>{const img=document.querySelector('.nilo-avatar-image');return img?.complete&&img.naturalWidth===512;});
-  const source=await photo.getAttribute('src');assert.ok(source?.includes('idle'));
-  assert.equal(await p.locator('.nilo-avatar-float').first().evaluate(el=>getComputedStyle(el).animationName),'none');
-  const nav=p.getByRole('navigation',{name:'Navegação principal'});
-  await nav.getByRole('button',{name:'Conecta',exact:true}).click();await p.getByRole('button',{name:'Jornada',exact:true}).click();
-  assert.equal(await photo.getAttribute('src'),source);
-  await nav.getByRole('button',{name:'Menu',exact:true}).click();await p.getByRole('button',{name:/Meu Avatar.*Personalize/}).click();
-  assert.equal(await photo.getAttribute('src'),source);
-  await p.getByRole('button',{name:'Loja de Avatares',exact:true}).click();
-  const owl=p.locator('article').filter({has:p.getByRole('heading',{name:'Nilo (Padrão)',exact:true})});
-  assert.equal(await owl.locator('.nilo-avatar-image').getAttribute('src'),source);
-  const bull=p.locator('article').filter({has:p.getByRole('heading',{name:'Touro Investidor',exact:true})});
-  assert.notEqual(await bull.locator('.nilo-avatar-image').getAttribute('src'),source);
-  await bull.getByRole('button',{name:'Experimentar',exact:true}).click();
-  await nav.getByRole('button',{name:'Início',exact:true}).click();assert.equal(await photo.getAttribute('src'),source);
-  console.log('Avatar: mesma imagem entre telas, prévia sem equipar, movimento reduzido.');
+  const verifyPortrait = async () => {
+    const photo=p.locator('img[src*="/mascote/nilo-minimal-"]:visible').first();
+    await photo.waitFor();
+    await photo.evaluate(async img=>{await img.decode(); if(!img.naturalWidth || !img.naturalHeight) throw Error('Retrato inválido');});
+    assert.equal(await photo.evaluate(img=>getComputedStyle(img).animationName),'none');
+  };
+  await verifyPortrait();
+  const nav=p.getByRole('navigation',{name:'Navegação inferior'});
+  await nav.getByRole('button',{name:'Conecta',exact:true}).click();
+  await p.getByText('Academia',{exact:true}).first().waitFor();
+  await nav.getByRole('button',{name:'Menu',exact:true}).click();
+  await verifyPortrait();
+  await nav.getByRole('button',{name:'Início',exact:true}).click();
+  await verifyPortrait();
+  for(const mood of ['feliz','confiante','analitico','surpreso','focado','conquista']){
+    const response=await p.request.get(base+'/mascote/nilo-minimal-'+mood+'.png');
+    assert.equal(response.status(),200);
+    assert.match(response.headers()['content-type'],/image\/png/);
+  }
+  console.log('Avatar: retratos atuais carregados, navegação móvel e movimento reduzido verificados. Módulos legados desativados não fazem parte deste cenário.');
  } finally {await mobile.close();}
 }
 let a,b;
@@ -66,6 +69,6 @@ try{
  const deleteBtn=page.getByRole('button',{name:/Excluir meus dados/});const confirm=page.getByRole('button',{name:'Confirmar exclusão'});
  await deleteBtn.click();await confirm.click();await page.getByText('Exclusão não confirmada. Dados locais preservados.',{exact:false}).or(page.getByText('Exclusão não confirmada. Dados e sessão preservados.',{exact:true})).first().waitFor();assert.ok((await get(a.token)).state);
  await page.unroute('**/api/me/state',blockDelete);await deleteBtn.click();await confirm.click();
- await page.getByRole('button',{name:'Entrar com Google',exact:true}).waitFor();assert.equal((await get(a.token)).state,null);
+ await page.getByRole('button',{name:'Entrar com Google',exact:true}).waitFor();assert.equal((await fetch(base+'/api/me/state',{headers:{Authorization:`Bearer ${a.token}`}})).status,401);
  console.log('Navegador: visitante, troca de contas, reenvio após HTTP 503, conflito, restauração e exclusão confirmada.');
 }catch(e){await page.screenshot({path:'/tmp/nilo-browser-failure.png',fullPage:true}).catch(()=>{});throw e;}finally{for(const u of [a,b])if(u)await fetch(base+'/api/me/state',{method:'DELETE',headers:{Authorization:`Bearer ${u.token}`}}).catch(()=>{});await browser.close();}
