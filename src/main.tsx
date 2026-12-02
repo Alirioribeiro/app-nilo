@@ -158,9 +158,15 @@ if (typeof window !== 'undefined' && 'caches' in window && !Capacitor.isNativePl
 
 if (!Capacitor.isNativePlatform() && import.meta.env.PROD) {
   const updateSW = registerSW({
-    immediate: true,
+    immediate: false,
     onNeedRefresh() {
-      updateSW(true).catch(() => {});
+      window.dispatchEvent(
+        new CustomEvent('nilo:sw-update-available', {
+          detail: {
+            applyUpdate: () => updateSW(true),
+          },
+        })
+      );
     },
     onOfflineReady() {
       // App shell and assets ready for offline usage

@@ -17,8 +17,11 @@ export type TransactionType = 'receita' | 'despesa' | 'aporte' | 'reserva';
 
 export type AssetClass =
   | 'Ações'
+  | 'Units'
   | 'FIIs'
+  | 'FIAGROs'
   | 'ETFs'
+  | 'BDRs'
   | 'Renda Fixa'
   | 'Internacional';
 
@@ -30,7 +33,9 @@ export type SectorCategory =
   | 'FII Logística'
   | 'FII Recebíveis (Papel)'
   | 'FII Híbrido / Renda Urbana'
+  | 'FIAGRO'
   | 'Índice Amplo'
+  | 'BDRs / Tecnologia Global'
   | 'Títulos Públicos'
   | 'Ações Globais';
 

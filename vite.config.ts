@@ -30,7 +30,7 @@ export default defineConfig(() => {
           ]
         : [
             VitePWA({
-              registerType: 'autoUpdate',
+              registerType: 'prompt',
               manifest: false,
               includeAssets: [
                 'manifest.json',
@@ -46,7 +46,6 @@ export default defineConfig(() => {
                 navigateFallbackDenylist: [/^\/api\//],
                 cleanupOutdatedCaches: true,
                 clientsClaim: true,
-                skipWaiting: true,
                 runtimeCaching: [
                   {
                     urlPattern: /\/api\/.*/i,

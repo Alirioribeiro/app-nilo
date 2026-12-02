@@ -73,9 +73,14 @@ export const localRuleBasedEngine = {
         extraTip = ` Atenção: as despesas superam as entradas em ${formatBRL(Math.abs(balance))}. Vale rever saídas não essenciais.`;
       }
 
+      const commitmentText =
+        commitment !== null
+          ? `O seu comprometimento de renda está em ${formatNumber(commitment, 1)}%.`
+          : 'Não há base salarial registrada na competência atual.';
+
       return {
         title: `Gastos de ${firstName} em ${currentMonth}`,
-        text: `Neste mês, você já registrou um total de ${formatBRL(expenses)} em despesas para uma receita de ${formatBRL(income)}. O seu comprometimento de renda está em ${formatNumber(commitment, 1)}%.${extraTip}`,
+        text: `Neste mês, você já registrou um total de ${formatBRL(expenses)} em despesas para uma receita de ${formatBRL(income)}. ${commitmentText}${extraTip}`,
         disclaimer: DISCLAIMER_FIXO,
         suggestedChips: [
           'Como está minha meta?',

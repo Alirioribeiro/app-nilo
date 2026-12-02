@@ -766,7 +766,9 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-[18px] font-bold text-texto">Fluxo e Orçamento</h2>
                   <span className="text-[12px] font-bold text-acao nilo-numero">
-                    Comp. {formatNumber(cashflow.salaryCommitmentPct, 0)}%
+                    {cashflow.salaryCommitmentPct !== null
+                      ? `Comp. ${formatNumber(cashflow.salaryCommitmentPct, 0)}%`
+                      : 'Sem salário no mês'}
                   </span>
                 </div>
 
@@ -1095,7 +1097,9 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
             <p className="text-[14px] text-texto">
               Comprometimento atual no mês {selectedMonth}:{' '}
               <strong className="text-[20px] nilo-numero text-petroleo">
-                {formatNumber(cashflow.salaryCommitmentPct, 1)}%
+                {cashflow.salaryCommitmentPct !== null
+                  ? `${formatNumber(cashflow.salaryCommitmentPct, 1)}%`
+                  : 'Indisponível (holerite de outra competência)'}
               </strong>
             </p>
             <div className="rounded-[12px] bg-superficie-suave border border-borda-sutil p-4 text-[12px] space-y-2 text-texto">

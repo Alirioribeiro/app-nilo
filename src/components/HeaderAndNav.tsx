@@ -42,6 +42,8 @@ interface HeaderProps {
   assets?: Asset[];
   onSelectAsset?: (ticker: string) => void;
   onOpenAuth?: () => void;
+  authUser?: { uid: string; email: string; displayName: string; provider?: string } | null;
+  syncStatusMessage?: string;
 }
 
 const PRIMARY_NAV_ITEMS: {
@@ -67,6 +69,8 @@ export const TopHeader: React.FC<HeaderProps> = ({
   level = 1,
   coins = 0,
   onOpenAuth,
+  authUser,
+  syncStatusMessage = '',
 }) => {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -111,7 +115,11 @@ export const TopHeader: React.FC<HeaderProps> = ({
                 <p className="text-[13px] font-bold text-petroleo truncate">
                   {userName || 'Investidor'}
                 </p>
-                <p className="text-[11px] text-texto-secundario">Conta e privacidade</p>
+                <p className="text-[11px] text-texto-secundario truncate">
+                  {authUser?.provider && authUser.provider !== 'demo'
+                    ? authUser.email
+                    : 'Conta e privacidade'}
+                </p>
               </div>
 
               <button
@@ -146,7 +154,11 @@ export const TopHeader: React.FC<HeaderProps> = ({
                   className="nilo-botao w-full min-h-[44px] px-3 py-2 rounded-xl hover:bg-fundo flex items-center gap-2.5 text-left text-[13px] font-medium text-texto transition-colors"
                 >
                   <User size={20} className="text-petroleo shrink-0" />
-                  <span>Perfil Local e LGPD</span>
+                  <span>
+                    {authUser?.provider && authUser.provider !== 'demo'
+                      ? 'Conta Google & Nuvem'
+                      : 'Conta e Sincronização'}
+                  </span>
                 </button>
               )}
 
@@ -180,8 +192,18 @@ export const TopHeader: React.FC<HeaderProps> = ({
           </span>
         </button>
 
-        {/* Direita: Sino e Menu */}
+        {/* Direita: Status de sincronização + Sino + Menu */}
         <div className="flex items-center justify-end gap-1">
+          {syncStatusMessage && (
+            <span
+              role="status"
+              aria-live="polite"
+              className="hidden sm:inline-flex items-center max-w-[140px] truncate px-2 py-1 rounded-full bg-superficie-suave border border-borda-sutil text-[11px] font-semibold text-petroleo"
+              title={syncStatusMessage}
+            >
+              {syncStatusMessage}
+            </span>
+          )}
           {SHOW_XP && (
             <button
               type="button"

@@ -6,6 +6,7 @@ export interface AuthSession {
   name: string;
   email: string;
   provider: 'email' | 'google' | 'demo';
+  emailVerified?: boolean;
   createdAt: string;
 }
 
@@ -23,12 +24,117 @@ export interface QuotesCachePayload {
   fetchedAt: string | null;
 }
 
+export interface SyncMeta {
+  version: number | null;
+  pending: boolean;
+  conflict: boolean;
+  lastSyncedAt: string | null;
+}
+
 export const GUEST_UID = 'guest_offline';
 
 const SESSION_KEY = 'nilo_auth_session_v1';
 const USER_STATE_PREFIX = 'nilo_user_state_v1_';
+const SYNC_META_PREFIX = 'nilo_sync_meta_v1_';
 const LEGACY_STATE_KEY = 'nilo_app_state_v1';
 const QUOTES_CACHE_KEY = 'nilo_quotes_cache_v1';
+
+const IDB_NAME = 'nilo_offline_db';
+const IDB_VERSION = 1;
+const STORE_STATES = 'user_states';
+const STORE_QUOTES = 'quotes_cache';
+const STORE_SYNC = 'sync_meta';
+
+let idbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openOfflineDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (idbPromise) return idbPromise;
+
+  idbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_STATES)) {
+          db.createObjectStore(STORE_STATES);
+        }
+        if (!db.objectStoreNames.contains(STORE_QUOTES)) {
+          db.createObjectStore(STORE_QUOTES);
+        }
+        if (!db.objectStoreNames.contains(STORE_SYNC)) {
+          db.createObjectStore(STORE_SYNC);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+
+  return idbPromise;
+}
+
+async function idbPut(storeName: string, key: string, value: unknown): Promise<void> {
+  const db = await openOfflineDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function idbGet<T>(storeName: string, key: string): Promise<T | null> {
+  const db = await openOfflineDb();
+  if (!db) return null;
+  return new Promise<T | null>((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).get(key);
+      req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbDelete(storeName: string, key: string): Promise<void> {
+  const db = await openOfflineDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export function sameStateCanonical(a: unknown, b: unknown): boolean {
+  const canon = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(canon);
+    if (v && typeof v === 'object') {
+      return Object.fromEntries(
+        Object.entries(v as Record<string, unknown>)
+          .sort(([k1], [k2]) => k1.localeCompare(k2))
+          .map(([k, val]) => [k, canon(val)])
+      );
+    }
+    return v;
+  };
+  return JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+}
 
 export function loadAuthSession(): AuthSession | null {
   try {
@@ -41,6 +147,7 @@ export function loadAuthSession(): AuthSession | null {
       name: parsed.name || 'Investidor',
       email: parsed.email,
       provider: parsed.provider,
+      emailVerified: parsed.emailVerified,
       createdAt: parsed.createdAt || new Date().toISOString(),
     };
   } catch {
@@ -204,6 +311,15 @@ export function createFreshAccountState(name: string, email: string): NiloAppSta
   };
 }
 
+export function hasStoredUserState(uid: string): boolean {
+  try {
+    const uidKey = `${USER_STATE_PREFIX}${uid}`;
+    return Boolean(localStorage.getItem(uidKey));
+  } catch {
+    return false;
+  }
+}
+
 export function loadUserState(uid: string, fallbackDemo = false): NiloAppState {
   try {
     const uidKey = `${USER_STATE_PREFIX}${uid}`;
@@ -223,6 +339,12 @@ export function loadUserState(uid: string, fallbackDemo = false): NiloAppState {
   }
 }
 
+export async function readUserStateFromIndexedDB(uid: string): Promise<NiloAppState | null> {
+  const stored = await idbGet<Partial<NiloAppState>>(STORE_STATES, uid);
+  if (!stored || typeof stored !== 'object' || !stored.profile) return null;
+  return hydrateNiloState(stored);
+}
+
 export function saveUserState(uid: string, state: NiloAppState): void {
   try {
     const payload = JSON.stringify(state);
@@ -233,17 +355,46 @@ export function saveUserState(uid: string, state: NiloAppState): void {
   } catch {
     // Ignore storage quota errors gracefully
   }
+  void idbPut(STORE_STATES, uid, state);
 }
 
 export function clearUserState(uid: string): void {
   try {
     localStorage.removeItem(`${USER_STATE_PREFIX}${uid}`);
+    localStorage.removeItem(`${SYNC_META_PREFIX}${uid}`);
     if (uid === GUEST_UID) {
       localStorage.removeItem(LEGACY_STATE_KEY);
     }
   } catch {
     // Ignore errors
   }
+  void idbDelete(STORE_STATES, uid);
+  void idbDelete(STORE_SYNC, uid);
+}
+
+export function loadSyncMeta(uid: string): SyncMeta {
+  try {
+    const raw = localStorage.getItem(`${SYNC_META_PREFIX}${uid}`);
+    if (!raw) return { version: null, pending: false, conflict: false, lastSyncedAt: null };
+    const parsed = JSON.parse(raw) as Partial<SyncMeta>;
+    return {
+      version: typeof parsed.version === 'number' ? parsed.version : null,
+      pending: Boolean(parsed.pending),
+      conflict: Boolean(parsed.conflict),
+      lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null,
+    };
+  } catch {
+    return { version: null, pending: false, conflict: false, lastSyncedAt: null };
+  }
+}
+
+export function saveSyncMeta(uid: string, meta: SyncMeta): void {
+  try {
+    localStorage.setItem(`${SYNC_META_PREFIX}${uid}`, JSON.stringify(meta));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+  void idbPut(STORE_SYNC, uid, meta);
 }
 
 export function loadQuotesCache(): QuotesCachePayload {
@@ -263,6 +414,10 @@ export function loadQuotesCache(): QuotesCachePayload {
   }
 }
 
+export async function readQuotesCacheFromIndexedDB(): Promise<QuotesCachePayload | null> {
+  return idbGet<QuotesCachePayload>(STORE_QUOTES, 'latest');
+}
+
 export function saveQuotesCache(
   quotes: Record<string, CachedQuoteEntry>,
   fetchedAt: string | null
@@ -274,6 +429,7 @@ export function saveQuotesCache(
       fetchedAt: fetchedAt ?? existing.fetchedAt,
     };
     localStorage.setItem(QUOTES_CACHE_KEY, JSON.stringify(merged));
+    void idbPut(STORE_QUOTES, 'latest', merged);
   } catch {
     // Ignore storage quota errors gracefully
   }

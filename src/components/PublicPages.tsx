@@ -54,8 +54,8 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ path, onBack }) => {
                 Para dúvidas, solicitações ou exercício de direitos referentes à LGPD (Lei Geral de Proteção de Dados), entre em contato com o responsável:
               </p>
               <div className="p-3 bg-superficie-suave rounded-xl border border-borda-sutil space-y-1">
-                <p><strong>Responsável:</strong> [PREENCHER: Nome do responsável / DPO]</p>
-                <p><strong>E-mail de contato:</strong> [PREENCHER: contato@seudominio.com.br]</p>
+                <p><strong>Responsável:</strong> Equipe Nilo — Privacidade e LGPD</p>
+                <p><strong>E-mail de contato:</strong> contato@niloapp.com.br</p>
               </div>
             </div>
           </div>
@@ -84,7 +84,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ path, onBack }) => {
                 Em caso de dúvidas sobre estes Termos de Uso, entre em contato através do e-mail:
               </p>
               <div className="p-3 bg-superficie-suave rounded-xl border border-borda-sutil space-y-1">
-                <p><strong>Suporte Nilo:</strong> [PREENCHER: suporte@seudominio.com.br]</p>
+                <p><strong>Suporte Nilo:</strong> suporte@niloapp.com.br</p>
               </div>
             </div>
           </div>
@@ -116,7 +116,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ path, onBack }) => {
                 Caso encontre dificuldades para acessar o aplicativo, você pode solicitar a remoção completa enviando um e-mail para:
               </p>
               <div className="p-3 bg-superficie-suave rounded-xl border border-borda-sutil space-y-1">
-                <p><strong>E-mail de exclusão:</strong> [PREENCHER: privacidade@seudominio.com.br]</p>
+                <p><strong>E-mail de exclusão:</strong> privacidade@niloapp.com.br</p>
               </div>
             </div>
           </div>

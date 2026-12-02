@@ -142,7 +142,7 @@ export const CalculatorsPanel: React.FC<{
               <ResultCard
                 label="Patrimônio necessário"
                 value={
-                  !reachable || !Number.isFinite(neededCapital)
+                  !reachable || neededCapital === null || !Number.isFinite(neededCapital)
                     ? 'Informe uma taxa positiva'
                     : formatBRL(neededCapital, hideValues)
                 }
@@ -166,13 +166,14 @@ export const CalculatorsPanel: React.FC<{
           monthlyAporte,
           realAnnualRate
         );
-        const timeText = !Number.isFinite(fire.neededCapital)
-          ? 'Meta exige taxa positiva'
-          : !fire.reachable
-          ? fire.months >= 720
-            ? 'Mais de 60 anos'
-            : 'Meta não atingível com aporte/juros atuais'
-          : `${Math.floor(fire.months / 12)} anos e ${fire.months % 12} meses`;
+        const timeText =
+          fire.neededCapital === null || !Number.isFinite(fire.neededCapital)
+            ? 'Meta exige taxa positiva'
+            : !fire.reachable
+            ? fire.months >= 720
+              ? 'Mais de 60 anos'
+              : 'Meta não atingível com aporte/juros atuais'
+            : `${Math.floor(fire.months / 12)} anos e ${fire.months % 12} meses`;
 
         return (
           <div className="space-y-4">
@@ -186,7 +187,7 @@ export const CalculatorsPanel: React.FC<{
               <ResultCard
                 label="Patrimônio de independência (real)"
                 value={
-                  !Number.isFinite(fire.neededCapital)
+                  fire.neededCapital === null || !Number.isFinite(fire.neededCapital)
                     ? 'Informe uma taxa positiva'
                     : formatBRL(fire.neededCapital, hideValues)
                 }

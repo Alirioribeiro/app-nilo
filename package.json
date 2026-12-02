@@ -19,8 +19,10 @@
     "server:build": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx scripts/audit-finance.ts && tsx scripts/unit-tests-finance.ts",
+    "test": "tsx scripts/audit-finance.ts && tsx scripts/unit-tests-finance.ts && tsx --test scripts/regression.ts",
     "test:unit": "tsx scripts/unit-tests-finance.ts",
+    "test:regression": "tsx --test scripts/regression.ts",
+    "test:db": "tsx scripts/test-db.ts",
     "db:generate": "drizzle-kit generate --config src/db/drizzle.config.ts",
     "db:push": "drizzle-kit push --config src/db/drizzle.config.ts"
   },

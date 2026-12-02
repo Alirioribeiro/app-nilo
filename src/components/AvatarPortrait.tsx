@@ -113,21 +113,3 @@ export const NiloMascotLogo: React.FC<{
 }> = ({ size = 40, mood = 'feliz', className = '' }) => (
   <AvatarPortrait mood={mood} size={size} alt="Mascote Nilo" className={className} />
 );
-
-interface FullAvatarProps {
-  avatar?: EquippedAvatar;
-  size?: 'sm' | 'md' | 'lg';
-  celebrating?: boolean;
-  mood?: NiloMascotMood;
-  preferPortrait?: boolean;
-}
-
-export const MascotAvatarSVG: React.FC<FullAvatarProps> = ({
-  size = 'md',
-  celebrating = false,
-  mood,
-}) => {
-  const px = size === 'sm' ? 40 : size === 'md' ? 56 : 96;
-  const resolvedMood: NiloMascotMood = mood ?? (celebrating ? 'conquista' : 'feliz');
-  return <AvatarPortrait mood={resolvedMood} size={px} alt="Mascote Nilo" />;
-};

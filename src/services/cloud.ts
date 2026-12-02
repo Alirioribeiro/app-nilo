@@ -1,20 +1,49 @@
+import type { B3CatalogEntry } from '../data/b3Catalog';
+import { apiUrl } from '../lib/api';
+import { auth, getCurrentIdToken } from '../lib/firebase';
 import { CommunityPost, NiloAppState } from '../types/nilo';
+import { dailyVariation } from '../utils/marketQuote';
 import { CachedQuoteEntry, loadQuotesCache, saveQuotesCache } from './storage';
 
 /**
- * Flag central de recursos online/nuvem.
- * Desligada por padrão para execução 100% local/offline-first.
+ * Habilita sincronização em nuvem e consultas B3 quando Firebase está configurado
+ * ou quando explicitamente ativado via VITE_CLOUD_ENABLED=true.
  */
 export const CLOUD_ENABLED: boolean =
-  import.meta.env.VITE_CLOUD_ENABLED === 'true';
+  import.meta.env.VITE_CLOUD_ENABLED !== 'false' &&
+  (import.meta.env.VITE_CLOUD_ENABLED === 'true' || Boolean(auth));
 
-export type CloudStatusReason = 'disabled' | 'offline' | 'error' | 'ok';
+export const MARKET_QUOTES_ENABLED: boolean =
+  import.meta.env.VITE_CLOUD_ENABLED !== 'false';
+
+export type CloudStatusReason =
+  | 'disabled'
+  | 'offline'
+  | 'unauthenticated'
+  | 'conflict'
+  | 'error'
+  | 'ok';
 
 export interface CloudResponse<T = undefined> {
   ok: boolean;
   reason: CloudStatusReason;
   message: string;
   data?: T;
+  statusCode?: number;
+}
+
+export interface CloudStatePayload {
+  state: Partial<NiloAppState> | null;
+  version: number;
+  updatedAt: string | null;
+}
+
+export interface SyncPutResult {
+  version: number;
+  updatedAt: string | null;
+  conflict?: boolean;
+  serverVersion?: number;
+  serverState?: Partial<NiloAppState> | null;
 }
 
 export interface LiveQuoteResult extends CachedQuoteEntry {
@@ -56,7 +85,7 @@ function formatSaoPauloShortDate(epochSec: number): string {
 
 export function getCloudStatusMessage(): string {
   if (!isOnline()) return 'Sem conexão';
-  if (!CLOUD_ENABLED) return 'Disponível em breve';
+  if (!CLOUD_ENABLED) return 'Modo local';
   return 'Conectado';
 }
 
@@ -101,16 +130,10 @@ async function fetchDirectYahooQuote(ticker: string): Promise<LiveQuoteResult | 
       }
 
       const price = Number(meta.regularMarketPrice.toFixed(2));
-      const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? price;
-      const rawPct =
-        typeof meta.regularMarketChangePercent === 'number'
-          ? meta.regularMarketChangePercent
-          : prevClose > 0
-          ? ((price - prevClose) / prevClose) * 100
-          : 0;
-
       const timestamps = result.timestamp ?? [];
       const closes = result.indicators?.quote?.[0]?.close ?? [];
+      const rawPct = dailyVariation(price, meta, timestamps, closes);
+
       const pairs: { label: string; value: number }[] = [];
       for (let i = 0; i < Math.min(timestamps.length, closes.length); i++) {
         const c = closes[i];
@@ -132,16 +155,65 @@ async function fetchDirectYahooQuote(ticker: string): Promise<LiveQuoteResult | 
         price,
         dayChangePct: Number(rawPct.toFixed(2)),
         updatedAt: formatSaoPauloTimestamp(meta.regularMarketTime),
-        source: 'Cotação com atraso (~15 min) · Yahoo Finance',
+        source: 'Cotação com atraso (~15 min) · B3 via Yahoo Finance',
         stale: false,
         historyPoints: recentHistory,
       };
     } catch {
-      // Tenta próximo host ou usa cache local
+      // Tenta próximo host
     }
   }
 
   return null;
+}
+
+export async function searchB3Catalog(params: {
+  query: string;
+  assetClass?: string;
+  sector?: string;
+  page?: number;
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  items: B3CatalogEntry[];
+  total: number;
+  hasMore: boolean;
+  source: string;
+}> {
+  if (!isOnline()) {
+    return { ok: false, items: [], total: 0, hasMore: false, source: 'Sem conexão' };
+  }
+
+  try {
+    const qs = new URLSearchParams();
+    if (params.query.trim()) qs.set('q', params.query.trim());
+    if (params.assetClass && params.assetClass !== 'Todos') qs.set('class', params.assetClass);
+    if (params.sector && params.sector !== 'Todos') qs.set('sector', params.sector);
+    qs.set('page', String(params.page ?? 1));
+    qs.set('limit', String(params.limit ?? 18));
+
+    const res = await fetch(apiUrl(`/api/market/search?${qs.toString()}`), {
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) {
+      return { ok: false, items: [], total: 0, hasMore: false, source: 'Catálogo indisponível' };
+    }
+    const json = (await res.json()) as {
+      items?: B3CatalogEntry[];
+      total?: number;
+      hasMore?: boolean;
+      source?: string;
+    };
+    return {
+      ok: true,
+      items: Array.isArray(json.items) ? json.items : [],
+      total: typeof json.total === 'number' ? json.total : 0,
+      hasMore: Boolean(json.hasMore),
+      source: json.source ?? 'Diretório B3',
+    };
+  } catch {
+    return { ok: false, items: [], total: 0, hasMore: false, source: 'Catálogo indisponível' };
+  }
 }
 
 export async function fetchQuotesWithCache(tickers: string[]): Promise<{
@@ -153,11 +225,11 @@ export async function fetchQuotesWithCache(tickers: string[]): Promise<{
 }> {
   const cached = loadQuotesCache();
 
-  if (!CLOUD_ENABLED) {
+  if (import.meta.env.VITE_CLOUD_ENABLED === 'false') {
     return {
       ok: false,
       reason: 'disabled',
-      message: 'Disponível em breve',
+      message: 'Atualização online desativada',
       quotes: cached.quotes,
       fetchedAt: cached.fetchedAt,
     };
@@ -167,7 +239,7 @@ export async function fetchQuotesWithCache(tickers: string[]): Promise<{
     return {
       ok: false,
       reason: 'offline',
-      message: 'Sem conexão',
+      message: 'Sem conexão — exibindo última cotação salva',
       quotes: cached.quotes,
       fetchedAt: cached.fetchedAt,
     };
@@ -188,8 +260,31 @@ export async function fetchQuotesWithCache(tickers: string[]): Promise<{
   }
 
   const freshQuotes: Record<string, CachedQuoteEntry> = {};
-  for (let i = 0; i < cleanList.length; i += 3) {
-    const batch = cleanList.slice(i, i + 3);
+
+  try {
+    const apiRes = await fetch(
+      apiUrl(`/api/market/quotes?tickers=${encodeURIComponent(cleanList.join(','))}`),
+      { signal: AbortSignal.timeout(6000) }
+    );
+    if (apiRes.ok) {
+      const apiJson = (await apiRes.json()) as {
+        quotes?: Record<string, LiveQuoteResult>;
+      };
+      if (apiJson.quotes && typeof apiJson.quotes === 'object') {
+        for (const [t, q] of Object.entries(apiJson.quotes)) {
+          if (q && typeof q.price === 'number' && q.price > 0) {
+            freshQuotes[t] = q;
+          }
+        }
+      }
+    }
+  } catch {
+    // Fallback direto abaixo se o backend estiver inacessível
+  }
+
+  const missing = cleanList.filter((t) => !freshQuotes[t]);
+  for (let i = 0; i < missing.length; i += 3) {
+    const batch = missing.slice(i, i + 3);
     const settled = await Promise.allSettled(batch.map((t) => fetchDirectYahooQuote(t)));
     for (const item of settled) {
       if (item.status === 'fulfilled' && item.value) {
@@ -203,7 +298,7 @@ export async function fetchQuotesWithCache(tickers: string[]): Promise<{
     return {
       ok: false,
       reason: 'error',
-      message: 'Sem conexão — usando última cotação salva',
+      message: 'Fonte de cotações indisponível — usando última cotação salva',
       quotes: cached.quotes,
       fetchedAt: cached.fetchedAt,
     };
@@ -232,11 +327,11 @@ export async function fetchSingleQuoteWithCache(ticker: string): Promise<{
   const cached = loadQuotesCache();
   const cachedEntry = cached.quotes[clean];
 
-  if (!CLOUD_ENABLED) {
+  if (import.meta.env.VITE_CLOUD_ENABLED === 'false') {
     return {
       ok: false,
       reason: 'disabled',
-      message: 'Disponível em breve',
+      message: 'Atualização online desativada',
       quote: cachedEntry ? { ...cachedEntry, ticker: clean, name: clean, stale: true } : null,
     };
   }
@@ -245,12 +340,33 @@ export async function fetchSingleQuoteWithCache(ticker: string): Promise<{
     return {
       ok: false,
       reason: 'offline',
-      message: 'Sem conexão',
+      message: 'Sem conexão — usando última cotação salva',
       quote: cachedEntry ? { ...cachedEntry, ticker: clean, name: clean, stale: true } : null,
     };
   }
 
-  const live = await fetchDirectYahooQuote(clean);
+  let live: LiveQuoteResult | null = null;
+  try {
+    const apiRes = await fetch(
+      apiUrl(`/api/market/quotes?tickers=${encodeURIComponent(clean)}`),
+      { signal: AbortSignal.timeout(5500) }
+    );
+    if (apiRes.ok) {
+      const apiJson = (await apiRes.json()) as {
+        quotes?: Record<string, LiveQuoteResult>;
+      };
+      const candidate = apiJson.quotes?.[clean];
+      if (candidate && typeof candidate.price === 'number' && candidate.price > 0) {
+        live = candidate;
+      }
+    }
+  } catch {
+    // Fallback direto abaixo
+  }
+
+  if (!live) {
+    live = await fetchDirectYahooQuote(clean);
+  }
   if (live) {
     saveQuotesCache({ [clean]: live }, live.updatedAt);
     return {
@@ -264,84 +380,270 @@ export async function fetchSingleQuoteWithCache(ticker: string): Promise<{
   return {
     ok: false,
     reason: 'error',
-    message: 'Sem conexão — usando última cotação salva',
+    message: 'Cotação indisponível no momento — usando última cotação salva',
     quote: cachedEntry ? { ...cachedEntry, ticker: clean, name: clean, stale: true } : null,
   };
 }
 
-export async function fetchCloudState(): Promise<CloudResponse<Partial<NiloAppState> | null>> {
+export async function fetchCloudState(): Promise<CloudResponse<CloudStatePayload>> {
   if (!CLOUD_ENABLED) {
-    return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+    return { ok: false, reason: 'disabled', message: 'Nuvem desativada neste ambiente' };
   }
   if (!isOnline()) {
     return { ok: false, reason: 'offline', message: 'Sem conexão' };
   }
-  return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+  const token = await getCurrentIdToken();
+  if (!token) {
+    return { ok: false, reason: 'unauthenticated', message: 'Faça login para sincronizar.' };
+  }
+
+  try {
+    const res = await fetch(apiUrl('/api/me/state'), {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        reason: 'error',
+        statusCode: res.status,
+        message: res.status === 503 ? 'Nuvem indisponível' : `Erro HTTP ${res.status}`,
+      };
+    }
+    const data = (await res.json()) as CloudStatePayload;
+    return {
+      ok: true,
+      reason: 'ok',
+      message: 'Sincronizado.',
+      data,
+    };
+  } catch {
+    return { ok: false, reason: 'error', message: 'Falha ao consultar nuvem.' };
+  }
 }
 
-export async function syncCloudState(_state: NiloAppState): Promise<CloudResponse> {
+export async function syncCloudState(
+  state: NiloAppState,
+  version: number
+): Promise<CloudResponse<SyncPutResult>> {
   if (!CLOUD_ENABLED) {
-    return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+    return { ok: false, reason: 'disabled', message: 'Nuvem desativada neste ambiente' };
   }
   if (!isOnline()) {
     return { ok: false, reason: 'offline', message: 'Sem conexão' };
   }
-  return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+  const token = await getCurrentIdToken();
+  if (!token) {
+    return { ok: false, reason: 'unauthenticated', message: 'Faça login para sincronizar.' };
+  }
+
+  try {
+    const res = await fetch(apiUrl('/api/me/state'), {
+      method: 'PUT',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ state, version }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      version?: number;
+      updatedAt?: string | null;
+      serverVersion?: number;
+      serverState?: Partial<NiloAppState> | null;
+      error?: string;
+    };
+
+    if (res.status === 409) {
+      return {
+        ok: false,
+        reason: 'conflict',
+        statusCode: 409,
+        message: data.error || 'Conflito de versão detectado.',
+        data: {
+          version: data.serverVersion ?? version,
+          updatedAt: data.updatedAt ?? null,
+          conflict: true,
+          serverVersion: data.serverVersion,
+          serverState: data.serverState ?? null,
+        },
+      };
+    }
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        reason: 'error',
+        statusCode: res.status,
+        message: data.error || `Erro HTTP ${res.status}`,
+      };
+    }
+
+    return {
+      ok: true,
+      reason: 'ok',
+      message: 'Sincronizado.',
+      data: {
+        version: typeof data.version === 'number' ? data.version : version + 1,
+        updatedAt: data.updatedAt ?? null,
+      },
+    };
+  } catch {
+    return { ok: false, reason: 'error', message: 'Sincronização pendente. Nova tentativa automática.' };
+  }
 }
 
 export async function deleteCloudState(): Promise<CloudResponse> {
   if (!CLOUD_ENABLED) {
-    return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+    return { ok: false, reason: 'disabled', message: 'Nuvem desativada neste ambiente' };
   }
   if (!isOnline()) {
     return { ok: false, reason: 'offline', message: 'Sem conexão' };
   }
-  return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+  const token = await getCurrentIdToken();
+  if (!token) {
+    return { ok: false, reason: 'unauthenticated', message: 'Sessão ausente para exclusão.' };
+  }
+
+  try {
+    const res = await fetch(apiUrl('/api/me/state'), {
+      method: 'DELETE',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        reason: 'error',
+        statusCode: res.status,
+        message: 'Exclusão não confirmada. Dados e sessão preservados.',
+      };
+    }
+    const json = (await res.json()) as { ok?: boolean };
+    if (!json.ok) {
+      return {
+        ok: false,
+        reason: 'error',
+        message: 'Exclusão não confirmada. Dados e sessão preservados.',
+      };
+    }
+    return { ok: true, reason: 'ok', message: 'Conta e dados excluídos da nuvem.' };
+  } catch {
+    return {
+      ok: false,
+      reason: 'error',
+      message: 'Exclusão não confirmada. Dados e sessão preservados.',
+    };
+  }
 }
 
 export async function fetchCommunityPosts(): Promise<CloudResponse<CommunityPost[]>> {
   if (!CLOUD_ENABLED) {
-    return { ok: false, reason: 'disabled', message: 'Disponível em breve', data: [] };
+    return { ok: false, reason: 'disabled', message: 'Modo local', data: [] };
   }
   if (!isOnline()) {
     return { ok: false, reason: 'offline', message: 'Sem conexão', data: [] };
   }
-  return { ok: false, reason: 'disabled', message: 'Disponível em breve', data: [] };
+  try {
+    const token = await getCurrentIdToken();
+    const res = await fetch(apiUrl('/api/community/posts'), {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return { ok: false, reason: 'error', message: 'Falha ao carregar feed', data: [] };
+    const json = (await res.json()) as { posts?: CommunityPost[] };
+    return { ok: true, reason: 'ok', message: 'OK', data: json.posts ?? [] };
+  } catch {
+    return { ok: false, reason: 'error', message: 'Falha ao carregar feed', data: [] };
+  }
 }
 
-export async function publishCommunityPost(): Promise<CloudResponse<CommunityPost | null>> {
-  if (!CLOUD_ENABLED) {
-    return { ok: false, reason: 'disabled', message: 'Disponível em breve', data: null };
+export async function publishCommunityPost(payload?: {
+  content: string;
+  group: string;
+  nickname?: string;
+  sharedAllocation?: { label: string; pct: number }[] | null;
+}): Promise<CloudResponse<CommunityPost | null>> {
+  if (!CLOUD_ENABLED || !payload) {
+    return { ok: false, reason: 'disabled', message: 'Publicação indisponível', data: null };
   }
   if (!isOnline()) {
     return { ok: false, reason: 'offline', message: 'Sem conexão', data: null };
   }
-  return { ok: false, reason: 'disabled', message: 'Disponível em breve', data: null };
+  const token = await getCurrentIdToken();
+  if (!token) {
+    return { ok: false, reason: 'unauthenticated', message: 'Entre para publicar.', data: null };
+  }
+  try {
+    const res = await fetch(apiUrl('/api/community/posts'), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(6000),
+    });
+    const json = (await res.json().catch(() => ({}))) as { post?: CommunityPost; error?: string };
+    if (!res.ok || !json.post) {
+      return { ok: false, reason: 'error', message: json.error || 'Erro ao publicar.', data: null };
+    }
+    return { ok: true, reason: 'ok', message: 'Publicado', data: json.post };
+  } catch {
+    return { ok: false, reason: 'error', message: 'Erro ao publicar.', data: null };
+  }
 }
 
-export async function toggleCommunityLike(): Promise<CloudResponse> {
-  if (!CLOUD_ENABLED) {
-    return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+export async function toggleCommunityLike(
+  postId?: string,
+  desiredLiked?: boolean
+): Promise<CloudResponse<{ likes: number; likedByMe: boolean }>> {
+  if (!CLOUD_ENABLED || !postId) {
+    return { ok: false, reason: 'disabled', message: 'Indisponível' };
   }
   if (!isOnline()) {
     return { ok: false, reason: 'offline', message: 'Sem conexão' };
   }
-  return { ok: false, reason: 'disabled', message: 'Disponível em breve' };
+  const token = await getCurrentIdToken();
+  if (!token) {
+    return { ok: false, reason: 'unauthenticated', message: 'Entre para curtir.' };
+  }
+  try {
+    const res = await fetch(apiUrl(`/api/community/posts/${encodeURIComponent(postId)}/like`), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(typeof desiredLiked === 'boolean' ? { liked: desiredLiked } : {}),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return { ok: false, reason: 'error', message: 'Erro ao curtir.' };
+    const json = (await res.json()) as { likes: number; likedByMe: boolean };
+    return { ok: true, reason: 'ok', message: 'OK', data: json };
+  } catch {
+    return { ok: false, reason: 'error', message: 'Erro ao curtir.' };
+  }
 }
 
 export function getPremiumStatus(): CloudResponse<{ isPremium: boolean }> {
-  if (!CLOUD_ENABLED) {
-    return {
-      ok: false,
-      reason: 'disabled',
-      message: 'Disponível em breve',
-      data: { isPremium: false },
-    };
-  }
   return {
-    ok: false,
-    reason: 'disabled',
-    message: 'Disponível em breve',
+    ok: true,
+    reason: 'ok',
+    message: 'Gratuito',
     data: { isPremium: false },
   };
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -49,7 +49,8 @@ import { AllocationDonut, NILO_CHART_COLORS, TrendAreaChart } from './Charts';
 import { useOnlineStatus } from './PWAInstallButton';
 import { StrategiesPanel } from './StrategiesPanel';
 import { RendaVariavelView } from './RendaVariavelView';
-import { CLOUD_ENABLED } from '../services/cloud';
+import type { B3CatalogEntry } from '../data/b3Catalog';
+import { MARKET_QUOTES_ENABLED, searchB3Catalog } from '../services/cloud';
 import { AvatarPortrait } from './AvatarPortrait';
 import { useToast } from './ui/Toast';
 
@@ -138,6 +139,12 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [classFilter, setClassFilter] = useState<AssetClass | 'Todos'>('Todos');
   const [sectorFilter, setSectorFilter] = useState<string>('Todos');
+  const [catalogItems, setCatalogItems] = useState<B3CatalogEntry[]>([]);
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [catalogHasMore, setCatalogHasMore] = useState(false);
+  const [catalogTotal, setCatalogTotal] = useState(0);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogSource, setCatalogSource] = useState('');
 
   const [fichaTab, setFichaTab] = useState<'resumo' | 'fundamentos' | 'valuation' | 'editar'>('resumo');
   const [carteiraTab, setCarteiraTab] = useState<'resumo' | 'ativos' | 'proventos'>('resumo');
@@ -208,6 +215,18 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
   const [editLpa, setEditLpa] = useState<string>('');
   const [editVpa, setEditVpa] = useState<string>('');
   const [editSustDiv, setEditSustDiv] = useState<string>('');
+
+  useEffect(() => {
+    if (!selectedAsset) return;
+    setEditPrice(String(selectedAsset.price));
+    setEditLpa(selectedAsset.lpa !== undefined ? String(selectedAsset.lpa) : '');
+    setEditVpa(selectedAsset.vpa !== undefined ? String(selectedAsset.vpa) : '');
+    setEditSustDiv(
+      selectedAsset.sustainableDividendPerShare !== undefined
+        ? String(selectedAsset.sustainableDividendPerShare)
+        : ''
+    );
+  }, [selectedAsset]);
 
   const openAssetSheet = (ticker: string) => {
     const found = state.assets.find((a) => a.ticker === ticker);
@@ -308,6 +327,74 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
   const effectiveSubTab: InvestirSubTab =
     subTab === 'ferramentas' ? 'buscar' : subTab;
+
+  useEffect(() => {
+    if (effectiveSubTab !== 'buscar') return;
+    if (!MARKET_QUOTES_ENABLED || !online) {
+      setCatalogItems([]);
+      setCatalogHasMore(false);
+      setCatalogTotal(0);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setCatalogLoading(true);
+      const res = await searchB3Catalog({
+        query: searchQuery,
+        assetClass: classFilter,
+        sector: sectorFilter,
+        page: 1,
+        limit: 18,
+      });
+      if (cancelled) return;
+      setCatalogLoading(false);
+      if (res.ok) {
+        setCatalogItems(res.items);
+        setCatalogPage(1);
+        setCatalogHasMore(res.hasMore);
+        setCatalogTotal(res.total);
+        setCatalogSource(res.source);
+      } else {
+        setCatalogItems([]);
+        setCatalogHasMore(false);
+        setCatalogTotal(0);
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [effectiveSubTab, searchQuery, classFilter, sectorFilter, online]);
+
+  const handleLoadMoreCatalog = async () => {
+    if (catalogLoading || !catalogHasMore || !online) return;
+    const nextPage = catalogPage + 1;
+    setCatalogLoading(true);
+    const res = await searchB3Catalog({
+      query: searchQuery,
+      assetClass: classFilter,
+      sector: sectorFilter,
+      page: nextPage,
+      limit: 18,
+    });
+    setCatalogLoading(false);
+    if (res.ok) {
+      setCatalogItems((prev) => {
+        const seen = new Set(prev.map((i) => i.ticker));
+        return [...prev, ...res.items.filter((i) => !seen.has(i.ticker))];
+      });
+      setCatalogPage(nextPage);
+      setCatalogHasMore(res.hasMore);
+      setCatalogTotal(res.total);
+    }
+  };
+
+  const remoteCatalogSuggestions = useMemo(() => {
+    const localTickers = new Set(state.assets.map((a) => a.ticker));
+    return catalogItems.filter((item) => !localTickers.has(item.ticker));
+  }, [catalogItems, state.assets]);
 
   const isFerramentasTab =
     effectiveSubTab === 'buscar' ||
@@ -427,14 +514,14 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
           {onRefreshQuotes && (
             <button
               type="button"
-              disabled={!CLOUD_ENABLED || !online || quotesSyncing}
+              disabled={!MARKET_QUOTES_ENABLED || !online || quotesSyncing}
               onClick={onRefreshQuotes}
               className="nilo-botao min-h-[44px] px-4 py-1.5 rounded-full bg-superficie border border-divisor text-[12px] font-semibold text-petroleo inline-flex items-center gap-1.5 hover:border-acao/50 disabled:opacity-65 transition-colors"
               title={
                 !online
                   ? 'Sem conexão — usando última cotação salva'
-                  : !CLOUD_ENABLED
-                  ? 'Cotações online: Disponível em breve'
+                  : !MARKET_QUOTES_ENABLED
+                  ? 'Cotações online desativadas no ambiente'
                   : 'Atualizar cotações B3 com cache local'
               }
             >
@@ -446,7 +533,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               <span>
                 {!online
                   ? 'Sem conexão'
-                  : !CLOUD_ENABLED
+                  : !MARKET_QUOTES_ENABLED
                   ? 'B3 · Local'
                   : quotesSyncing
                   ? 'Atualizando B3...'
@@ -742,26 +829,36 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
-              {(['Todos', 'Ações', 'FIIs', 'ETFs', 'Renda Fixa', 'Internacional'] as const).map(
-                (cls) => (
-                  <button
-                    key={cls}
-                    type="button"
-                    onClick={() => setClassFilter(cls)}
-                    className={`nilo-botao min-h-[44px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
-                      classFilter === cls
-                        ? 'bg-petroleo text-white'
-                        : 'bg-superficie-suave text-texto hover:bg-divisor'
-                    }`}
-                  >
-                    {cls}
-                  </button>
-                )
-              )}
+              {(
+                [
+                  'Todos',
+                  'Ações',
+                  'Units',
+                  'FIIs',
+                  'FIAGROs',
+                  'ETFs',
+                  'BDRs',
+                  'Renda Fixa',
+                  'Internacional',
+                ] as const
+              ).map((cls) => (
+                <button
+                  key={cls}
+                  type="button"
+                  onClick={() => setClassFilter(cls)}
+                  className={`nilo-botao min-h-[44px] px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                    classFilter === cls
+                      ? 'bg-petroleo text-white'
+                      : 'bg-superficie-suave text-texto hover:bg-divisor'
+                  }`}
+                >
+                  {cls}
+                </button>
+              ))}
             </div>
 
             <p className="text-[11px] text-texto-secundario">
-              Transparência de dados: Ações, FIIs, ETFs e Tesouro exibem dados de referência editáveis manualmente. Investimentos internacionais diretos ainda não possuem integração automática.
+              Transparência de dados: cotações B3 têm atraso (~15 min) com cache offline local. Fundamentos e ativos manuais são editáveis na aba Atualizar.
             </p>
           </div>
 
@@ -832,8 +929,11 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 className={inputSurface}
               >
                 <option value="Ações">Ações</option>
+                <option value="Units">Units</option>
                 <option value="FIIs">FIIs</option>
+                <option value="FIAGROs">FIAGROs</option>
                 <option value="ETFs">ETFs</option>
+                <option value="BDRs">BDRs</option>
                 <option value="Renda Fixa">Renda Fixa</option>
                 <option value="Internacional">Internacional</option>
               </select>
@@ -879,7 +979,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
             </form>
           )}
 
-          {filteredAssets.length === 0 ? (
+          {filteredAssets.length === 0 && remoteCatalogSuggestions.length === 0 && !catalogLoading ? (
             <div className={`${cardSurface} flex flex-col items-center gap-3 text-center py-8`}>
               <AvatarPortrait
                 mood="focado"
@@ -891,7 +991,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   Nenhum ativo encontrado para os filtros atuais
                 </p>
                 <p className="text-xs text-texto-secundario">
-                  Ajuste o termo buscado ou limpe os filtros de classe e setor.
+                  Ajuste o termo buscado, pesquise o ticker B3 ou limpe os filtros de classe e setor.
                 </p>
               </div>
               <button
@@ -907,44 +1007,126 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-              {filteredAssets.map((a) => {
-                const val = evaluateAssetValuation(a, state.valuationSettings);
-                return (
-                  <button
-                    key={a.ticker}
-                    type="button"
-                    onClick={() => openAssetSheet(a.ticker)}
-                    className="nilo-cartao nilo-botao min-h-[72px] p-3.5 text-left hover:border-acao/50 transition-colors flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-12 h-11 rounded-xl bg-superficie-suave text-petroleo font-display text-[11px] font-bold flex items-center justify-center shrink-0">
-                        {a.ticker}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="font-display text-sm font-bold text-texto truncate">
-                          {a.name}
-                        </p>
-                        <p className="text-[11px] text-texto-secundario truncate">
-                          {a.assetClass} · {a.sector}
-                        </p>
-                        <p className="text-[11px] font-bold text-acao mt-0.5 truncate">
-                          {val.verdict}
-                          {a.dy12m ? ` · DY ${formatNumber(a.dy12m)}%` : ''}
-                          {a.pvp ? ` · P/VP ${formatNumber(a.pvp)}` : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0 nilo-numero">
-                      <p className="font-display text-sm font-bold text-texto">
-                        {formatBRL(a.price)}
+            <>
+              {filteredAssets.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                  {filteredAssets.map((a) => {
+                    const val = evaluateAssetValuation(a, state.valuationSettings);
+                    return (
+                      <button
+                        key={a.ticker}
+                        type="button"
+                        onClick={() => openAssetSheet(a.ticker)}
+                        className="nilo-cartao nilo-botao min-h-[72px] p-3.5 text-left hover:border-acao/50 transition-colors flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-12 h-11 rounded-xl bg-superficie-suave text-petroleo font-display text-[11px] font-bold flex items-center justify-center shrink-0">
+                            {a.ticker}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-display text-sm font-bold text-texto truncate">
+                              {a.name}
+                            </p>
+                            <p className="text-[11px] text-texto-secundario truncate">
+                              {a.assetClass} · {a.sector}
+                            </p>
+                            <p className="text-[11px] font-bold text-acao mt-0.5 truncate">
+                              {val.verdict}
+                              {a.dy12m ? ` · DY ${formatNumber(a.dy12m)}%` : ''}
+                              {a.pvp ? ` · P/VP ${formatNumber(a.pvp)}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 nilo-numero">
+                          <p className="font-display text-sm font-bold text-texto">
+                            {formatBRL(a.price)}
+                          </p>
+                          <SignedPercentBadge value={a.dayChangePct} />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(remoteCatalogSuggestions.length > 0 || catalogLoading) && (
+                <div className="rounded-[16px] bg-superficie border border-divisor p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-petroleo">
+                        Catálogo Dinâmico B3 ({catalogTotal > 0 ? `${catalogTotal} ativos` : 'Pesquisa'})
+                      </h3>
+                      <p className="text-[11px] text-texto-secundario">
+                        Toque em um ticker para consultar a cotação com atraso (~15 min) e abrir a ficha do ativo.
+                        {catalogSource ? ` · ${catalogSource}` : ''}
                       </p>
-                      <SignedPercentBadge value={a.dayChangePct} />
                     </div>
-                  </button>
-                );
-              })}
-            </div>
+                    {catalogLoading && (
+                      <span className="text-[11px] font-semibold text-acao inline-flex items-center gap-1">
+                        <RefreshCw size={14} className="animate-spin" aria-hidden="true" />
+                        Consultando B3...
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                    {remoteCatalogSuggestions.map((item) => (
+                      <button
+                        key={item.ticker}
+                        type="button"
+                        disabled={importingTicker || !online}
+                        onClick={async () => {
+                          if (!onImportLiveTicker) return;
+                          setImportError('');
+                          setImportingTicker(true);
+                          const ok = await onImportLiveTicker(item.ticker);
+                          setImportingTicker(false);
+                          if (ok) {
+                            setFichaTab('resumo');
+                            onChangeSubTab('ficha');
+                          } else {
+                            const msg = `Cotação indisponível no momento para ${item.ticker}. Tente novamente ou cadastre manualmente.`;
+                            setImportError(msg);
+                            toast.error('Cotação indisponível.', msg);
+                          }
+                        }}
+                        className="nilo-botao min-h-[64px] rounded-xl bg-fundo border border-divisor p-3 text-left hover:border-acao/50 transition-colors flex items-center justify-between gap-2.5 disabled:opacity-60"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-12 h-10 rounded-lg bg-superficie-suave text-petroleo font-display text-[11px] font-bold flex items-center justify-center shrink-0">
+                            {item.ticker}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-display text-xs font-bold text-texto truncate">
+                              {item.name}
+                            </p>
+                            <p className="text-[11px] text-texto-secundario truncate">
+                              {item.assetClass} · {item.sector}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-[11px] font-bold text-acao shrink-0">
+                          Consultar
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {catalogHasMore && (
+                    <div className="flex justify-center pt-1">
+                      <button
+                        type="button"
+                        disabled={catalogLoading}
+                        onClick={() => void handleLoadMoreCatalog()}
+                        className="nilo-botao min-h-[44px] px-5 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold hover:bg-divisor disabled:opacity-60"
+                      >
+                        {catalogLoading ? 'Carregando...' : 'Carregar mais ativos B3'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )}
 
           {onImportLiveTicker &&
@@ -958,9 +1140,9 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   <p className="text-[11px] text-texto-secundario">
                     {!online
                       ? 'Sem conexão com a internet. Use "Cadastrar ativo manual" acima.'
-                      : !CLOUD_ENABLED
-                      ? 'Consulta automática B3: Disponível em breve. Use "Cadastrar ativo manual" acima.'
-                      : 'Toque ao lado para buscar cotação e variação da B3 com cache local.'}
+                      : !MARKET_QUOTES_ENABLED
+                      ? 'Consulta automática B3 desativada neste ambiente. Use "Cadastrar ativo manual" acima.'
+                      : 'Toque ao lado para buscar cotação com atraso (~15 min) e variação da B3 com cache local.'}
                   </p>
                   {importError && (
                     <div className="flex items-center gap-2 pt-1">
@@ -974,7 +1156,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  disabled={!CLOUD_ENABLED || !online || importingTicker}
+                  disabled={!MARKET_QUOTES_ENABLED || !online || importingTicker}
                   onClick={async () => {
                     const tk = searchQuery.trim().toUpperCase();
                     setImportError('');
@@ -999,8 +1181,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   <span>
                     {!online
                       ? 'Sem conexão'
-                      : !CLOUD_ENABLED
-                      ? 'Disponível em breve'
+                      : !MARKET_QUOTES_ENABLED
+                      ? 'Modo local'
                       : importingTicker
                       ? 'Buscando...'
                       : `Buscar ${searchQuery.trim().toUpperCase()} na B3`}
@@ -1229,7 +1411,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               <h3 className="font-display text-base font-bold text-texto">
                 Indicadores adaptados à classe ({selectedAsset.assetClass})
               </h3>
-              {selectedAsset.assetClass === 'Ações' && (
+              {(selectedAsset.assetClass === 'Ações' || selectedAsset.assetClass === 'Units') && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <MiniStat
                     label="Valor de mercado"
@@ -1320,9 +1502,12 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 </div>
               )}
 
-              {selectedAsset.assetClass === 'FIIs' && (
+              {(selectedAsset.assetClass === 'FIIs' || selectedAsset.assetClass === 'FIAGROs') && (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <MiniStat label="Tipo de fundo" value={selectedAsset.fiiSubtype ?? 'FII'} />
+                  <MiniStat
+                    label="Tipo de fundo"
+                    value={selectedAsset.fiiSubtype ?? selectedAsset.assetClass}
+                  />
                   <MiniStat
                     label="Valor patrimonial/cota"
                     value={
@@ -1406,6 +1591,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
               {(selectedAsset.assetClass === 'Renda Fixa' ||
                 selectedAsset.assetClass === 'ETFs' ||
+                selectedAsset.assetClass === 'BDRs' ||
                 selectedAsset.assetClass === 'Internacional') && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <MiniStat
@@ -2341,9 +2527,13 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 >
                   <option value="Todos">Todas as classes</option>
                   <option value="Ações">Ações</option>
+                  <option value="Units">Units</option>
                   <option value="FIIs">FIIs</option>
+                  <option value="FIAGROs">FIAGROs</option>
                   <option value="ETFs">ETFs</option>
+                  <option value="BDRs">BDRs</option>
                   <option value="Renda Fixa">Renda Fixa</option>
+                  <option value="Internacional">Internacional</option>
                 </select>
                 <select
                   value={sectorFilter}

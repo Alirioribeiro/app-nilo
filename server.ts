@@ -12,10 +12,17 @@ import {
   getOrCreateUser,
   getUserStateByUid,
   listCommunityPosts,
-  togglePostLike,
+  setPostLike,
   upsertUserStateByUid,
 } from './src/db/users.ts';
 import { type AuthenticatedRequest, optionalAuth, requireAuth } from './src/middleware/auth.ts';
+import { dailyVariation } from './src/utils/marketQuote.ts';
+import {
+  B3_CATALOG,
+  inferAssetMetadataFromTicker,
+  normalizeB3Ticker,
+  type B3CatalogEntry,
+} from './src/data/b3Catalog.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -111,7 +118,124 @@ interface LiveQuoteResult {
 
 const QUOTE_CACHE = new Map<string, { data: LiveQuoteResult; expiresAt: number }>();
 const QUOTE_TTL_MS = 60_000;
+const SEARCH_CACHE = new Map<string, { items: B3CatalogEntry[]; expiresAt: number }>();
+const SEARCH_TTL_MS = 5 * 60_000;
 const TICKER_REGEX = /^[A-Z]{4}\d{1,2}[A-Z]?$/;
+
+function getAllowedCorsOrigins(): Set<string> {
+  const origins = new Set<string>([
+    'https://localhost',
+    'http://localhost',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'capacitor://localhost',
+  ]);
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl) {
+    try {
+      origins.add(new URL(appUrl).origin);
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  const extra = process.env.ALLOWED_ORIGINS?.trim();
+  if (extra) {
+    for (const entry of extra.split(',')) {
+      const clean = entry.trim();
+      if (clean) origins.add(clean);
+    }
+  }
+  return origins;
+}
+
+async function searchDynamicB3Catalog(rawQuery: string): Promise<B3CatalogEntry[]> {
+  const cleanQuery = rawQuery.trim();
+  const normalizedTicker = normalizeB3Ticker(cleanQuery);
+  const queryLower = cleanQuery.toLowerCase();
+
+  const localMatches = B3_CATALOG.filter((item) => {
+    if (!queryLower) return true;
+    return (
+      item.ticker.toLowerCase().includes(queryLower) ||
+      item.ticker.includes(normalizedTicker) ||
+      item.name.toLowerCase().includes(queryLower) ||
+      item.sector.toLowerCase().includes(queryLower) ||
+      item.assetClass.toLowerCase().includes(queryLower) ||
+      item.typeLabel.toLowerCase().includes(queryLower)
+    );
+  });
+
+  if (cleanQuery.length < 2) {
+    return localMatches;
+  }
+
+  const cacheKey = normalizedTicker || queryLower;
+  const cached = SEARCH_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.items;
+  }
+
+  const merged = new Map<string, B3CatalogEntry>();
+  for (const item of localMatches) {
+    merged.set(item.ticker, item);
+  }
+
+  try {
+    const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
+      cleanQuery
+    )}&quotesCount=16&newsCount=0&lang=pt-BR&region=BR`;
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0',
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (response.ok) {
+      const json = (await response.json()) as {
+        quotes?: Array<{
+          symbol?: string;
+          shortname?: string;
+          longname?: string;
+          exchange?: string;
+        }>;
+      };
+      for (const q of json.quotes ?? []) {
+        const sym = (q.symbol ?? '').trim().toUpperCase();
+        if (!sym.endsWith('.SA') && q.exchange !== 'SAO') continue;
+        const ticker = normalizeB3Ticker(sym);
+        if (!TICKER_REGEX.test(ticker) || merged.has(ticker)) continue;
+        const meta = inferAssetMetadataFromTicker(ticker, q.shortname || q.longname || ticker);
+        merged.set(ticker, {
+          ticker: meta.ticker,
+          name: meta.name,
+          assetClass: meta.assetClass,
+          sector: meta.sector,
+          typeLabel: meta.typeLabel,
+          isBankOrInsurer: meta.isBankOrInsurer,
+        });
+      }
+    }
+  } catch {
+    // Provider fallback: return local B3 directory matches cleanly
+  }
+
+  if (TICKER_REGEX.test(normalizedTicker) && !merged.has(normalizedTicker)) {
+    const inferred = inferAssetMetadataFromTicker(normalizedTicker);
+    merged.set(inferred.ticker, {
+      ticker: inferred.ticker,
+      name: inferred.name,
+      assetClass: inferred.assetClass,
+      sector: inferred.sector,
+      typeLabel: inferred.typeLabel,
+      isBankOrInsurer: inferred.isBankOrInsurer,
+    });
+  }
+
+  const items = Array.from(merged.values());
+  SEARCH_CACHE.set(cacheKey, { items, expiresAt: Date.now() + SEARCH_TTL_MS });
+  return items;
+}
 
 function formatSaoPauloTimestamp(epochSec?: number): string {
   const date = epochSec ? new Date(epochSec * 1000) : new Date();
@@ -192,16 +316,10 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
       }
 
       const price = Number(meta.regularMarketPrice.toFixed(2));
-      const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? price;
-      const rawPct =
-        typeof meta.regularMarketChangePercent === 'number'
-          ? meta.regularMarketChangePercent
-          : prevClose > 0
-          ? ((price - prevClose) / prevClose) * 100
-          : 0;
-
       const timestamps = result.timestamp ?? [];
       const closes = result.indicators?.quote?.[0]?.close ?? [];
+      const rawPct = dailyVariation(price, meta, timestamps, closes);
+
       const pairs: { label: string; value: number }[] = [];
       for (let i = 0; i < Math.min(timestamps.length, closes.length); i++) {
         const c = closes[i];
@@ -223,7 +341,7 @@ async function fetchB3Quote(ticker: string, hostIndex = 0): Promise<LiveQuoteRes
         price,
         dayChangePct: Number(rawPct.toFixed(2)),
         updatedAt: formatSaoPauloTimestamp(meta.regularMarketTime),
-        source: 'Cotação com atraso (~15 min) · Yahoo Finance',
+        source: 'Cotação com atraso (~15 min) · B3 via Yahoo Finance',
         stale: false,
         historyPoints: recentHistory,
       };
@@ -294,6 +412,15 @@ async function startServer() {
             'https://firebaseinstallations.googleapis.com',
             'https://firestore.googleapis.com',
             'https://*.googleapis.com',
+            ...(!IS_PROD
+              ? [
+                  'http://127.0.0.1:9099',
+                  'http://localhost:9099',
+                  ...(process.env.VITE_FIREBASE_AUTH_EMULATOR_URL
+                    ? [process.env.VITE_FIREBASE_AUTH_EMULATOR_URL]
+                    : []),
+                ]
+              : []),
           ],
           frameSrc: [
             "'self'",
@@ -307,6 +434,22 @@ async function startServer() {
   );
 
   app.use(express.json({ limit: '1mb' }));
+
+  const allowedCorsOrigins = getAllowedCorsOrigins();
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && allowedCorsOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   const readLimiter = rateLimit({
     windowMs: 60_000,
@@ -333,7 +476,33 @@ async function startServer() {
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'nilo' });
+    res.json({ ok: true, service: 'nilo', dbConfigured: isSqlConfigured });
+  });
+
+  app.get('/api/market/search', readLimiter, async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const assetClass = typeof req.query.class === 'string' ? req.query.class.trim() : '';
+    const sector = typeof req.query.sector === 'string' ? req.query.sector.trim() : '';
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 18));
+
+    const allItems = await searchDynamicB3Catalog(q);
+    const filtered = allItems.filter((item) => {
+      if (assetClass && assetClass !== 'Todos' && item.assetClass !== assetClass) return false;
+      if (sector && sector !== 'Todos' && item.sector !== sector) return false;
+      return true;
+    });
+
+    const start = (page - 1) * limit;
+    const items = filtered.slice(start, start + limit);
+    res.json({
+      items,
+      total: filtered.length,
+      page,
+      limit,
+      hasMore: start + limit < filtered.length,
+      source: 'Diretório B3 + Yahoo Finance (sem recomendações)',
+    });
   });
 
   app.get('/api/market/quotes', readLimiter, async (req, res) => {
@@ -394,7 +563,7 @@ async function startServer() {
       const saved = await getUserStateByUid(user.uid);
       res.json({
         state: saved ? saved.stateJson : null,
-        stateVersion: saved ? saved.version : 1,
+        version: saved ? saved.version : 0,
         updatedAt: saved ? saved.updatedAt : null,
       });
     } catch {
@@ -409,7 +578,7 @@ async function startServer() {
     }
     try {
       const user = req.user!;
-      const body = req.body as { state?: unknown; stateVersion?: unknown };
+      const body = req.body as { state?: unknown; version?: unknown; stateVersion?: unknown };
       const parsedState = NiloStatePayloadSchema.safeParse(body?.state);
       if (!parsedState.success) {
         res.status(400).json({ error: 'Estrutura de estado inválida.' });
@@ -422,9 +591,10 @@ async function startServer() {
         return;
       }
 
+      const rawVersion = body.version ?? body.stateVersion;
       const clientVersion =
-        typeof body.stateVersion === 'number' && Number.isInteger(body.stateVersion)
-          ? body.stateVersion
+        typeof rawVersion === 'number' && Number.isInteger(rawVersion) && rawVersion >= 0
+          ? rawVersion
           : undefined;
 
       const saved = await upsertUserStateByUid(
@@ -438,20 +608,25 @@ async function startServer() {
         const currentSaved = await getUserStateByUid(req.user!.uid);
         res.status(409).json({
           error: 'Conflito de versão de estado: a nuvem possui alterações mais recentes.',
-          serverVersion: currentSaved ? currentSaved.version : 1,
+          serverVersion: currentSaved ? currentSaved.version : 0,
           serverState: currentSaved ? currentSaved.stateJson : null,
           updatedAt: currentSaved ? currentSaved.updatedAt : null,
         });
         return;
       }
-      res.json({ ok: true, stateVersion: saved.version, updatedAt: saved.updatedAt });
+      res.json({
+        ok: true,
+        version: saved.version,
+        stateVersion: saved.version,
+        updatedAt: saved.updatedAt,
+      });
     } catch (err: unknown) {
       const statusCode = (err as { statusCode?: number }).statusCode;
       if (statusCode === 409) {
         const currentSaved = await getUserStateByUid(req.user!.uid);
         res.status(409).json({
           error: 'Conflito de versão de estado: a nuvem possui alterações mais recentes.',
-          serverVersion: currentSaved ? currentSaved.version : 1,
+          serverVersion: currentSaved ? currentSaved.version : 0,
           serverState: currentSaved ? currentSaved.stateJson : null,
           updatedAt: currentSaved ? currentSaved.updatedAt : null,
         });
@@ -583,7 +758,8 @@ async function startServer() {
         res.status(400).json({ error: 'Identificador inválido.' });
         return;
       }
-      const result = await togglePostLike(user.uid, user.email, user.name, postId);
+      const desiredLiked = typeof req.body?.liked === 'boolean' ? req.body.liked : undefined;
+      const result = await setPostLike(user.uid, user.email, user.name, postId, desiredLiked);
       if (!result) {
         res.status(404).json({ error: 'Publicação não encontrada.' });
         return;
@@ -648,7 +824,7 @@ async function startServer() {
     console.log(`Nilo server listening on http://0.0.0.0:${PORT}`);
     if (!isSqlConfigured) {
       console.log(
-        '[Nilo] SQL_HOST não configurado — operando em modo local (rotas /api/me/state e /api/community/* responderão 503 Nuvem indisponível).'
+        '[Nilo] DATABASE_URL / SQL_HOST não configurado — operando em modo local (rotas /api/me/state e /api/community/* responderão 503 Nuvem indisponível).'
       );
     }
   });

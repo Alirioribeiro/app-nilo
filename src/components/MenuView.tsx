@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Bell,
@@ -52,6 +52,7 @@ import { Avatar3DViewer } from './Avatar3DViewer';
 import { AvatarPortrait } from './AvatarPortrait';
 import { PWAInstallCard, useOnlineStatus } from './PWAInstallButton';
 import { HelpView } from './HelpView';
+import { isFirebaseConfigured } from '../lib/firebase';
 import { CLOUD_ENABLED } from '../services/cloud';
 import { Dialog } from './ui/Dialog';
 import { useToast } from './ui/Toast';
@@ -83,7 +84,12 @@ interface MenuViewProps {
   onExportBackup: () => void;
   onImportBackup: (jsonStr: string) => { ok: boolean; message: string };
   onResetAllData: () => void;
-  authUser: { uid: string; email: string; displayName: string } | null;
+  authUser: {
+    uid: string;
+    email: string;
+    displayName: string;
+    provider?: 'email' | 'google' | 'demo';
+  } | null;
   authError: string;
   onOpenAuth?: () => void;
   onSignOutLocal?: () => Promise<void>;
@@ -138,6 +144,9 @@ export const MenuView: React.FC<MenuViewProps> = ({
   const [assetToDelete, setAssetToDelete] = useState<OtherAssetItem | null>(null);
 
   const [profileDraft, setProfileDraft] = useState<UserProfile>(state.profile);
+  useEffect(() => {
+    setProfileDraft(state.profile);
+  }, [state.profile]);
   const [pendingBackupConfirm, setPendingBackupConfirm] = useState<{
     rawJson: string;
     summary: string;
@@ -808,19 +817,22 @@ export const MenuView: React.FC<MenuViewProps> = ({
 
               <div className="nilo-cartao p-5 space-y-3">
                 <h2 className="font-display text-base font-bold text-petroleo">
-                  Perfil Local e Nuvem
+                  Conta e Sincronização em Nuvem
                 </h2>
                 <p className="text-xs text-texto-secundario">
                   {!online
-                    ? 'Sem conexão · Seus dados permanecem salvos localmente no aparelho.'
-                    : !CLOUD_ENABLED
-                    ? 'Sincronização em nuvem e login Google: Disponível em breve. Use Exportar/Importar JSON acima para backup.'
-                    : 'Sincronização em nuvem habilitada.'}
+                    ? 'Sem conexão · Seus dados permanecem salvos localmente no aparelho (IndexedDB) e serão sincronizados ao reconectar.'
+                    : CLOUD_ENABLED && isFirebaseConfigured
+                    ? 'Sincronização em nuvem habilitada entre site e aplicativo Android.'
+                    : 'Modo offline-first ativo. Configure as chaves Firebase no ambiente para sincronizar entre dispositivos.'}
                 </p>
                 {authUser ? (
                   <div className="space-y-2.5">
                     <p className="text-xs text-texto">
-                      Perfil local ativo: <strong>{authUser.displayName}</strong> ({authUser.email}).
+                      {authUser.provider && authUser.provider !== 'demo'
+                        ? 'Conta conectada: '
+                        : 'Perfil local ativo: '}
+                      <strong>{authUser.displayName}</strong> ({authUser.email}).
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {onOpenAuth && (
@@ -829,7 +841,9 @@ export const MenuView: React.FC<MenuViewProps> = ({
                           onClick={onOpenAuth}
                           className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold"
                         >
-                          Gerenciar perfil e LGPD
+                          {authUser.provider && authUser.provider !== 'demo'
+                            ? 'Gerenciar conta e nuvem'
+                            : 'Gerenciar perfil e LGPD'}
                         </button>
                       )}
                       {onSignOutLocal && (
@@ -837,11 +851,13 @@ export const MenuView: React.FC<MenuViewProps> = ({
                           type="button"
                           onClick={async () => {
                             await onSignOutLocal();
-                            toast.info('Perfil local desconectado.');
+                            toast.info('Sessão encerrada.');
                           }}
                           className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold"
                         >
-                          Alternar perfil local
+                          {authUser.provider && authUser.provider !== 'demo'
+                            ? 'Sair da conta'
+                            : 'Alternar perfil local'}
                         </button>
                       )}
                     </div>
@@ -852,7 +868,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
                     onClick={() => onOpenAuth?.()}
                     className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold"
                   >
-                    Configurar Perfil Local
+                    {isFirebaseConfigured ? 'Entrar / Criar Conta na Nuvem' : 'Configurar Perfil Local'}
                   </button>
                 )}
                 {authError && (
@@ -912,7 +928,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
         </h2>
         <div className="space-y-2.5 text-xs text-texto">
           <p>
-            <strong>Privacidade e LGPD:</strong> Suas informações financeiras são salvas localmente neste dispositivo (sincronização em nuvem: disponível em breve).
+            <strong>Privacidade e LGPD:</strong> Suas informações financeiras são salvas localmente neste dispositivo (IndexedDB) com sincronização em nuvem opcional ao entrar com sua conta.
           </p>
           <p>
             <strong>Direitos do titular:</strong> Você pode exportar seus dados em JSON ou excluí-los integralmente em Menu → Configurações.
@@ -1065,7 +1081,11 @@ export const MenuView: React.FC<MenuViewProps> = ({
           className="nilo-botao w-full min-h-[48px] rounded-full bg-petroleo hover:bg-petroleo-medio px-5 py-3 flex items-center justify-center gap-2 text-sm font-bold text-superficie transition-colors"
         >
           <User size={20} />
-          <span>Perfil local ativo ({authUser.displayName})</span>
+          <span>
+            {authUser.provider && authUser.provider !== 'demo'
+              ? `Conta conectada (${authUser.displayName})`
+              : `Perfil local ativo (${authUser.displayName})`}
+          </span>
         </button>
       ) : (
         <button
@@ -1074,7 +1094,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
           className="nilo-botao w-full min-h-[48px] rounded-full bg-petroleo hover:bg-petroleo-medio px-5 py-3 flex items-center justify-center gap-2 text-sm font-bold text-superficie transition-colors"
         >
           <LogIn size={20} />
-          <span>Perfil Local e Backup</span>
+          <span>{isFirebaseConfigured ? 'Entrar e Sincronizar Dados' : 'Perfil Local e Backup'}</span>
         </button>
       )}
 

@@ -280,7 +280,10 @@ export function evaluateAssetValuation(
   let grahamPrice: number | null = null;
   let grahamNote = 'Não aplicável a esta classe de ativo.';
 
-  if (asset.assetClass === 'Ações') {
+  const isEquity = asset.assetClass === 'Ações' || asset.assetClass === 'Units';
+  const isFiiLike = asset.assetClass === 'FIIs' || asset.assetClass === 'FIAGROs';
+
+  if (isEquity) {
     if (asset.isBankOrInsurer) {
       grahamNote =
         'Método Graham não recomendado para bancos/seguradoras devido à estrutura de alavancagem e capital regulatório (Basileia).';
@@ -317,7 +320,7 @@ export function evaluateAssetValuation(
   const ke = cleanDcfDiscountPct / 100;
   const g = cleanDcfGrowthPct / 100;
   if (
-    asset.assetClass === 'Ações' &&
+    isEquity &&
     isFiniteNum(asset.lpa) &&
     asset.lpa > 0 &&
     ke > g + 0.01
@@ -334,18 +337,18 @@ export function evaluateAssetValuation(
 
   let fiiPatrimonialPrice: number | null = null;
   if (
-    asset.assetClass === 'FIIs' &&
+    isFiiLike &&
     isFiniteNum(asset.patrimonialValuePerShare) &&
     asset.patrimonialValuePerShare > 0
   ) {
     fiiPatrimonialPrice = asset.patrimonialValuePerShare;
     assumptions.push(
-      `Avaliação patrimonial de FII compara a cotação com o Valor Patrimonial por Cota (R$ ${formatNumber(fiiPatrimonialPrice)}).`
+      `Avaliação patrimonial de ${asset.assetClass} compara a cotação com o Valor Patrimonial por Cota (R$ ${formatNumber(fiiPatrimonialPrice)}).`
     );
   }
 
   const candidates: number[] = [];
-  if (asset.assetClass === 'FIIs') {
+  if (isFiiLike) {
     if (fiiPatrimonialPrice !== null && fiiPatrimonialPrice > 0) candidates.push(fiiPatrimonialPrice);
     if (bazinCeilingPrice !== null && bazinCeilingPrice > 0) candidates.push(bazinCeilingPrice);
   } else {
@@ -378,9 +381,14 @@ export function evaluateAssetValuation(
     }
   }
 
-  if (asset.assetClass === 'ETFs' || asset.assetClass === 'Renda Fixa' || asset.assetClass === 'Internacional') {
+  if (
+    asset.assetClass === 'ETFs' ||
+    asset.assetClass === 'BDRs' ||
+    asset.assetClass === 'Renda Fixa' ||
+    asset.assetClass === 'Internacional'
+  ) {
     limitations.push(
-      'ETFs, Renda Fixa e ativos não integrados seguem métricas de taxa/índice e não utilizam preço justo por múltiplos Graham/Bazin.'
+      'ETFs, BDRs, Renda Fixa e ativos não integrados seguem métricas de taxa/índice e não utilizam preço justo por múltiplos Graham/Bazin.'
     );
   }
 
@@ -463,7 +471,7 @@ export function scoreAssetsForAporte(
       isFiniteNum(a.price) &&
       a.price > 0 &&
       !pausedTickers.includes(a.ticker) &&
-      (a.assetClass === 'Ações' || a.assetClass === 'FIIs')
+      (a.assetClass === 'Ações' || a.assetClass === 'Units' || a.assetClass === 'FIIs' || a.assetClass === 'FIAGROs')
   );
 
   const candidates: AporteCandidateScore[] = eligible.map((asset) => {
@@ -474,7 +482,7 @@ export function scoreAssetsForAporte(
 
     // 1. Quality (0-100) normalized by sector (explicit finite check so 0 or negative ROE/ROIC is penalized, never treated as missing)
     let quality = 55;
-    if (asset.assetClass === 'Ações') {
+    if (asset.assetClass === 'Ações' || asset.assetClass === 'Units') {
       const roeScore = isFiniteNum(asset.roe)
         ? Math.min(100, Math.max(10, asset.roe <= 0 ? 10 : asset.roe * 4.2))
         : 50;
@@ -492,7 +500,7 @@ export function scoreAssetsForAporte(
       if ((isFiniteNum(asset.roe) && asset.roe <= 0) || (isFiniteNum(asset.lpa) && asset.lpa <= 0)) {
         warnings.push('Rentabilidade negativa ou nula nos indicadores recentes.');
       }
-    } else if (asset.assetClass === 'FIIs') {
+    } else if (asset.assetClass === 'FIIs' || asset.assetClass === 'FIAGROs') {
       const vacPenalty = isFiniteNum(asset.vacancyFinancialPct)
         ? Math.max(0, asset.vacancyFinancialPct) * 3
         : 0;
@@ -534,7 +542,7 @@ export function scoreAssetsForAporte(
 
     // 5. Risk (0-100 — higher is safer)
     let risk = 75;
-    if (asset.assetClass === 'Ações' && !asset.isBankOrInsurer) {
+    if ((asset.assetClass === 'Ações' || asset.assetClass === 'Units') && !asset.isBankOrInsurer) {
       const debt = isFiniteNum(asset.netDebtToEbitda) ? asset.netDebtToEbitda : 1.5;
       if (debt > 3.5) {
         risk = 35;
@@ -546,7 +554,7 @@ export function scoreAssetsForAporte(
       }
     } else if (asset.isBankOrInsurer) {
       risk = isFiniteNum(asset.basileiaIndex) && asset.basileiaIndex >= 14 ? 85 : 65;
-    } else if (asset.assetClass === 'FIIs') {
+    } else if (asset.assetClass === 'FIIs' || asset.assetClass === 'FIAGROs') {
       const defaultRate = safeNonNeg(asset.defaultRatePct, 0);
       const tenantConc = safeNonNeg(asset.topTenantSharePct, 15);
       risk = Math.max(25, Math.min(95, 88 - defaultRate * 10 - Math.max(0, tenantConc - 20)));
@@ -637,8 +645,10 @@ export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string)
   const projectedBalance = totalIncomePlanned - expensesPlanned - aportesPlanned;
   const realizedMovement = totalIncomeRealized - expensesRealized - aportesRealized;
 
-  const salaryBase = netSalary + otherIncome;
-  const salaryCommitmentPct = salaryBase > 0 ? (expensesPlanned / salaryBase) * 100 : 0;
+  const isInCompetencia = state.payslip.referenceMonth === monthYYYYMM;
+  const salaryBase = isInCompetencia ? netSalary + otherIncome : 0;
+  const salaryCommitmentPct: number | null =
+    salaryBase > 0 ? (expensesPlanned / salaryBase) * 100 : null;
 
   const essentialCategories = new Set([
     'Moradia',
@@ -710,13 +720,13 @@ export function calcCompoundInterest(
 export function calcPassiveIncomeCapital(
   targetMonthlyIncome: number,
   annualYieldPct: number
-): { neededCapital: number; annualIncome: number; reachable: boolean } {
+): { neededCapital: number | null; annualIncome: number; reachable: boolean } {
   const income = safeNonNeg(targetMonthlyIncome, 0);
   const dy = safeNum(annualYieldPct, 0);
   const annualIncome = income * 12;
   if (dy <= 0) {
     return {
-      neededCapital: income > 0 ? Number.POSITIVE_INFINITY : 0,
+      neededCapital: income > 0 ? null : 0,
       annualIncome,
       reachable: income <= 0,
     };
@@ -731,11 +741,11 @@ export function calcFinancialIndependence(
   currentEquity: number,
   monthlyAporte: number,
   realAnnualRatePct: number
-): { neededCapital: number; months: number; reachable: boolean } {
+): { neededCapital: number | null; months: number; reachable: boolean } {
   const target = safeNonNeg(targetMonthlyExpense, 0);
   const swr = safeNum(safeWithdrawalRatePct, 0);
   if (swr <= 0) {
-    return { neededCapital: target > 0 ? Number.POSITIVE_INFINITY : 0, months: 0, reachable: false };
+    return { neededCapital: target > 0 ? null : 0, months: 0, reachable: false };
   }
   const neededCapital = (target * 12) / (swr / 100);
   const initial = safeNonNeg(currentEquity, 0);
@@ -1028,9 +1038,13 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
   }
 
   if (q.includes('finanças') || q.includes('financas') || q.includes('salário') || q.includes('salario') || q.includes('orçamento') || q.includes('orcamento')) {
+    const commitmentText =
+      cashflow.salaryCommitmentPct !== null
+        ? `${formatNumber(cashflow.salaryCommitmentPct, 1)}%`
+        : 'indisponível sem salário na competência';
     return {
       title: 'Organização Financeira do Mês',
-      answer: `No mês ${currentMonth}, suas receitas previstas somam ${formatBRL(cashflow.totalIncomePlanned)} e despesas previstas totalizam ${formatBRL(cashflow.expensesPlanned)}, resultando em comprometimento salarial de ${formatNumber(cashflow.salaryCommitmentPct, 1)}%. Saldo projetado após aportes previstos (${formatBRL(cashflow.aportesPlanned)}): ${formatBRL(cashflow.projectedBalance)}. Lembre-se que a movimentação registrada não substitui o saldo real do seu banco.`,
+      answer: `No mês ${currentMonth}, suas receitas previstas somam ${formatBRL(cashflow.totalIncomePlanned)} e despesas previstas totalizam ${formatBRL(cashflow.expensesPlanned)}, resultando em comprometimento salarial de ${commitmentText}. Saldo projetado após aportes previstos (${formatBRL(cashflow.aportesPlanned)}): ${formatBRL(cashflow.projectedBalance)}. Lembre-se que a movimentação registrada não substitui o saldo real do seu banco.`,
       disclaimer,
     };
   }
@@ -1046,9 +1060,14 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
     };
   }
 
+  const commitmentLabel =
+    cashflow.salaryCommitmentPct !== null
+      ? `${formatNumber(cashflow.salaryCommitmentPct, 1)}% comprometido`
+      : 'sem salário informado na competência';
+
   return {
     title: 'Assistente Educativo Nilo (Motor por Regras)',
-    answer: `Posso ajudar você a interpretar sua reserva (${formatNumber(cashflow.emergencyMonths, 1)} meses), orçamento mensal (${formatNumber(cashflow.salaryCommitmentPct, 1)}% comprometido), indicadores fundamentalistas (Graham, Bazin, ROE, ROIC, P/VP), riscos da carteira (${formatBRL(portfolio.totalMarketValue)}) ou funcionamento das calculadoras. Experimente perguntar sobre "reserva", "carteira", "indicadores", "orçamento" ou "riscos".`,
+    answer: `Posso ajudar você a interpretar sua reserva (${formatNumber(cashflow.emergencyMonths, 1)} meses), orçamento mensal (${commitmentLabel}), indicadores fundamentalistas (Graham, Bazin, ROE, ROIC, P/VP), riscos da carteira (${formatBRL(portfolio.totalMarketValue)}) ou funcionamento das calculadoras. Experimente perguntar sobre "reserva", "carteira", "indicadores", "orçamento" ou "riscos".`,
     disclaimer,
   };
 }

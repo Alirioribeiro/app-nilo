@@ -307,7 +307,7 @@ describe('4. Testes de Regressão (Venda Acima do Saldo, Taxa Zero, Competência
   it('exige taxa positiva para meta positiva em renda passiva e independência financeira', () => {
     const piZeroRate = calcPassiveIncomeCapital(2000, 0);
     assert.equal(piZeroRate.reachable, false, 'Taxa zero não pode indicar meta atingida para renda positiva');
-    assert.equal(piZeroRate.neededCapital, Number.POSITIVE_INFINITY, 'Taxa zero exige capital infinito');
+    assert.equal(piZeroRate.neededCapital, null, 'Taxa zero com meta positiva retorna null');
 
     const fiZeroRate = calcFinancialIndependence(5000, 4, 100000, 500, 0);
     assert.equal(fiZeroRate.reachable, false, 'Taxa real zero sem aportes suficientes não atinge FI');
@@ -330,10 +330,15 @@ describe('4. Testes de Regressão (Venda Acima do Saldo, Taxa Zero, Competência
 
     const cashflowInCompetencia = computeMonthlyCashflow(testState, '2026-05');
     assert.equal(cashflowInCompetencia.salaryExpected, 6000);
-    assert.equal(cashflowInCompetencia.salaryCommitmentPct > 0, true);
+    assert.equal(
+      cashflowInCompetencia.salaryCommitmentPct !== null &&
+        cashflowInCompetencia.salaryCommitmentPct > 0,
+      true
+    );
 
     const cashflowOutside = computeMonthlyCashflow(testState, '2026-06');
     assert.equal(cashflowOutside.salaryExpected, 0, 'Fora da competência, salário esperado deve ser 0');
+    assert.equal(cashflowOutside.salaryCommitmentPct, null, 'Fora da competência, comprometimento é null');
   });
 
   it('rejeita backups estruturalmente inválidos ou malformados', () => {

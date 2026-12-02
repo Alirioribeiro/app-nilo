@@ -1,7 +1,19 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, RefreshCw } from 'lucide-react';
 import { FEATURES } from './config/features';
+import { inferAssetMetadataFromTicker } from './data/b3Catalog';
 import { DEFAULT_WIDGETS, INITIAL_STATE } from './data/initialState';
+import {
+  getFirebaseAuthErrorMessage,
+  isFirebaseConfigured,
+  resendVerificationEmail,
+  sendPasswordReset,
+  signInWithEmail,
+  signInWithGoogle,
+  signOutFirebase,
+  signUpWithEmail,
+  subscribeAuthChanges,
+} from './lib/firebase';
 import {
   AcademyLesson,
   Asset,
@@ -21,21 +33,33 @@ import {
   ValuationSettings,
 } from './types/nilo';
 import { computePortfolioSummary, getLevelInfo, validateBackupState } from './utils/finance';
+import { validateState } from './utils/stateValidation';
 import {
   AuthSession,
   CachedQuoteEntry,
   GUEST_UID,
+  SyncMeta,
   clearAuthSession,
   clearUserState,
+  createFreshAccountState,
+  hasStoredUserState,
   hydrateNiloState,
   loadAuthSession,
   loadQuotesCache,
+  loadSyncMeta,
   loadUserState,
+  readQuotesCacheFromIndexedDB,
+  readUserStateFromIndexedDB,
+  sameStateCanonical,
+  saveAuthSession,
+  saveQuotesCache,
+  saveSyncMeta,
   saveUserState,
   startLocalProfileSession,
 } from './services/storage';
 import {
   CLOUD_ENABLED,
+  MARKET_QUOTES_ENABLED,
   deleteCloudState,
   fetchCloudState,
   fetchQuotesWithCache,
@@ -108,6 +132,9 @@ function NiloAppShell() {
   const toast = useToast();
   const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadAuthSession());
   const activeUid = authSession?.uid ?? GUEST_UID;
+  const isRealFirebaseUser = Boolean(
+    isFirebaseConfigured && authSession && authSession.provider !== 'demo'
+  );
 
   const [state, setState] = useState<NiloAppState>(() => {
     const initialUid = loadAuthSession()?.uid ?? GUEST_UID;
@@ -115,6 +142,12 @@ function NiloAppShell() {
     const cachedQuotes = loadQuotesCache();
     return applyQuotesMapToState({ ...loaded, theme: 'light' }, cachedQuotes.quotes);
   });
+
+  const [syncMeta, setSyncMeta] = useState<SyncMeta>(() =>
+    loadSyncMeta(loadAuthSession()?.uid ?? GUEST_UID)
+  );
+  const [syncStatusMessage, setSyncStatusMessage] = useState('');
+  const [swUpdateAction, setSwUpdateAction] = useState<(() => void) | null>(null);
 
   const [activeTab, setActiveTab] = useState<MainTab>('inicio');
   const [financasSubTab, setFinancasSubTab] = useState<FinancasSubTab>('visao');
@@ -130,22 +163,308 @@ function NiloAppShell() {
   const [lastQuotesSyncAt, setLastQuotesSyncAt] = useState<string | null>(
     () => loadQuotesCache().fetchedAt
   );
+
   const stateRef = useRef(state);
   stateRef.current = state;
   const activeUidRef = useRef(activeUid);
   activeUidRef.current = activeUid;
+  const authSessionRef = useRef(authSession);
+  authSessionRef.current = authSession;
+  const syncMetaRef = useRef(syncMeta);
+  syncMetaRef.current = syncMeta;
+  const syncInflightRef = useRef(false);
+  const skipDirtyRef = useRef(true);
+  const hasMountedRef = useRef(false);
 
   useEffect(() => {
     initGlobalErrorLogging();
   }, []);
 
+  // Hidrata IndexedDB na inicialização (útil quando localStorage foi limpo em PWA/Android)
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      saveUserState(activeUid, state);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [activeUid, state]);
+    let cancelled = false;
+    void (async () => {
+      const idbQuotes = await readQuotesCacheFromIndexedDB();
+      if (!cancelled && idbQuotes && Object.keys(idbQuotes.quotes).length > 0) {
+        saveQuotesCache(idbQuotes.quotes, idbQuotes.fetchedAt);
+        skipDirtyRef.current = true;
+        setState((prev) => applyQuotesMapToState(prev, idbQuotes.quotes));
+        if (idbQuotes.fetchedAt) {
+          setLastQuotesSyncAt((prev) => prev ?? idbQuotes.fetchedAt);
+        }
+      }
 
+      if (!hasStoredUserState(activeUidRef.current)) {
+        const idbState = await readUserStateFromIndexedDB(activeUidRef.current);
+        if (!cancelled && idbState) {
+          skipDirtyRef.current = true;
+          setState({ ...idbState, theme: 'light' });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Escuta atualização do Service Worker sem forçar recarregamento durante edição
+  useEffect(() => {
+    const onSwUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<{ applyUpdate?: () => void }>).detail;
+      if (detail?.applyUpdate) {
+        setSwUpdateAction(() => detail.applyUpdate!);
+      }
+    };
+    window.addEventListener('nilo:sw-update-available', onSwUpdate);
+    return () => window.removeEventListener('nilo:sw-update-available', onSwUpdate);
+  }, []);
+
+  // Executa sincronização otimista versionada com PostgreSQL/Neon
+  const runCloudSync = useCallback(async (uidOverride?: string, forceFetch = false) => {
+    const uid = uidOverride ?? activeUidRef.current;
+    const session = authSessionRef.current;
+    if (
+      !CLOUD_ENABLED ||
+      !isFirebaseConfigured ||
+      !session ||
+      session.provider === 'demo' ||
+      uid === GUEST_UID
+    ) {
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncStatusMessage('Sem conexão');
+      return;
+    }
+    if (syncInflightRef.current) return;
+
+    let meta = loadSyncMeta(uid);
+    if (meta.conflict) {
+      setSyncStatusMessage('Conflito: alterações locais preservadas.');
+      return;
+    }
+
+    syncInflightRef.current = true;
+    try {
+      if (forceFetch || meta.version === null || !meta.pending) {
+        const fetchRes = await fetchCloudState();
+        if (activeUidRef.current !== uid) return;
+        if (!fetchRes.ok || !fetchRes.data) {
+          setSyncStatusMessage(
+            fetchRes.reason === 'offline'
+              ? 'Sem conexão'
+              : 'Sincronização pendente. Nova tentativa automática.'
+          );
+          return;
+        }
+
+        const payload = fetchRes.data;
+        const remoteValid = payload.state ? validateState(payload.state) : null;
+        if (payload.state && !remoteValid) {
+          setSyncStatusMessage('Dados da nuvem inválidos; versão local preservada.');
+          return;
+        }
+
+        if (
+          (meta.pending &&
+            remoteValid &&
+            meta.version !== payload.version &&
+            !sameStateCanonical(remoteValid, stateRef.current)) ||
+          (!remoteValid && (meta.version ?? 0) > 0)
+        ) {
+          meta = { ...meta, conflict: true };
+          saveSyncMeta(uid, meta);
+          setSyncMeta(meta);
+          setSyncStatusMessage('Conflito: alterações locais preservadas.');
+          return;
+        }
+
+        if (remoteValid) {
+          if (!meta.pending || sameStateCanonical(remoteValid, stateRef.current)) {
+            const hydrated = { ...hydrateNiloState(remoteValid), theme: 'light' as const };
+            skipDirtyRef.current = true;
+            setState(hydrated);
+            saveUserState(uid, hydrated);
+            meta = {
+              version: payload.version,
+              pending: false,
+              conflict: false,
+              lastSyncedAt: payload.updatedAt ?? new Date().toISOString(),
+            };
+            saveSyncMeta(uid, meta);
+            setSyncMeta(meta);
+            setSyncStatusMessage('Sincronizado.');
+            return;
+          }
+          meta = { ...meta, version: payload.version };
+          saveSyncMeta(uid, meta);
+          setSyncMeta(meta);
+        } else {
+          meta = { ...meta, version: 0, pending: true };
+          saveSyncMeta(uid, meta);
+          setSyncMeta(meta);
+        }
+      }
+
+      if (!meta.pending) {
+        setSyncStatusMessage('Sincronizado.');
+        return;
+      }
+
+      setSyncStatusMessage('Sincronizando...');
+      const snapshot = stateRef.current;
+      const putRes = await syncCloudState(snapshot, meta.version ?? 0);
+      if (activeUidRef.current !== uid) return;
+
+      if (putRes.ok && putRes.data) {
+        const stillDirty = !sameStateCanonical(stateRef.current, snapshot);
+        const nextMeta: SyncMeta = {
+          version: putRes.data.version,
+          pending: stillDirty,
+          conflict: false,
+          lastSyncedAt: putRes.data.updatedAt ?? new Date().toISOString(),
+        };
+        saveSyncMeta(uid, nextMeta);
+        setSyncMeta(nextMeta);
+        setSyncStatusMessage(stillDirty ? 'Alterações pendentes.' : 'Sincronizado.');
+        return;
+      }
+
+      if (putRes.reason === 'conflict') {
+        const serverValid = putRes.data?.serverState
+          ? validateState(putRes.data.serverState)
+          : null;
+        if (serverValid && sameStateCanonical(serverValid, snapshot)) {
+          const stillDirty = !sameStateCanonical(stateRef.current, snapshot);
+          const nextMeta: SyncMeta = {
+            version: putRes.data?.serverVersion ?? (meta.version ?? 0),
+            pending: stillDirty,
+            conflict: false,
+            lastSyncedAt: new Date().toISOString(),
+          };
+          saveSyncMeta(uid, nextMeta);
+          setSyncMeta(nextMeta);
+          setSyncStatusMessage(stillDirty ? 'Alterações pendentes.' : 'Sincronizado.');
+          return;
+        }
+        const conflictMeta: SyncMeta = { ...meta, conflict: true };
+        saveSyncMeta(uid, conflictMeta);
+        setSyncMeta(conflictMeta);
+        setSyncStatusMessage('Conflito: alterações locais preservadas.');
+        return;
+      }
+
+      const pendingMeta: SyncMeta = { ...meta, pending: true };
+      saveSyncMeta(uid, pendingMeta);
+      setSyncMeta(pendingMeta);
+      setSyncStatusMessage('Sincronização pendente. Nova tentativa automática.');
+    } finally {
+      syncInflightRef.current = false;
+    }
+  }, []);
+
+  // Observa mudanças reais de autenticação no Firebase
+  useEffect(() => {
+    if (!isFirebaseConfigured) return;
+
+    const unsubscribe = subscribeAuthChanges((fbUser) => {
+      if (!fbUser) {
+        const prevSession = authSessionRef.current;
+        if (prevSession && prevSession.provider !== 'demo') {
+          clearAuthSession();
+          setAuthSession(null);
+          const guestState = loadUserState(GUEST_UID);
+          skipDirtyRef.current = true;
+          setState({ ...guestState, theme: 'light' });
+          setSyncMeta({ version: null, pending: false, conflict: false, lastSyncedAt: null });
+          setSyncStatusMessage('');
+        }
+        return;
+      }
+
+      const provider: AuthSession['provider'] = fbUser.providerData.some(
+        (p) => p.providerId === 'google.com'
+      )
+        ? 'google'
+        : 'email';
+      const nextSession: AuthSession = {
+        uid: fbUser.uid,
+        name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Investidor',
+        email: fbUser.email || '',
+        provider,
+        emailVerified: fbUser.emailVerified,
+        createdAt: fbUser.metadata.creationTime || new Date().toISOString(),
+      };
+      saveAuthSession(nextSession);
+      setAuthSession(nextSession);
+      authSessionRef.current = nextSession;
+      activeUidRef.current = fbUser.uid;
+
+      const storedMeta = loadSyncMeta(fbUser.uid);
+      setSyncMeta(storedMeta);
+      syncMetaRef.current = storedMeta;
+
+      void (async () => {
+        let candidate: NiloAppState;
+        if (hasStoredUserState(fbUser.uid)) {
+          candidate = loadUserState(fbUser.uid);
+        } else {
+          const fromIdb = await readUserStateFromIndexedDB(fbUser.uid);
+          candidate = fromIdb ?? createFreshAccountState(nextSession.name, nextSession.email);
+        }
+
+        if (activeUidRef.current !== fbUser.uid) return;
+        skipDirtyRef.current = true;
+        setState({ ...candidate, theme: 'light' });
+        saveUserState(fbUser.uid, { ...candidate, theme: 'light' });
+        setSyncStatusMessage(
+          storedMeta.conflict ? 'Conflito: alterações locais preservadas.' : ''
+        );
+        await runCloudSync(fbUser.uid, true);
+      })();
+    });
+
+    return unsubscribe;
+  }, [runCloudSync]);
+
+  // Persistência local (localStorage + IndexedDB) e agendamento de sync em nuvem
+  useEffect(() => {
+    const uid = activeUid;
+    const isInitialMount = !hasMountedRef.current;
+    hasMountedRef.current = true;
+
+    const timer = window.setTimeout(() => {
+      saveUserState(uid, state);
+    }, 300);
+
+    if (skipDirtyRef.current) {
+      skipDirtyRef.current = false;
+      return () => window.clearTimeout(timer);
+    }
+
+    if (!isInitialMount && isRealFirebaseUser && CLOUD_ENABLED) {
+      const currentMeta = loadSyncMeta(uid);
+      const nextMeta: SyncMeta = { ...currentMeta, pending: true };
+      saveSyncMeta(uid, nextMeta);
+      setSyncMeta(nextMeta);
+      if (!nextMeta.conflict) {
+        setSyncStatusMessage('Alterações pendentes.');
+      }
+
+      const syncTimer = window.setTimeout(() => {
+        void runCloudSync(uid);
+      }, 900);
+
+      return () => {
+        window.clearTimeout(timer);
+        window.clearTimeout(syncTimer);
+      };
+    }
+
+    return () => window.clearTimeout(timer);
+  }, [activeUid, state, isRealFirebaseUser, runCloudSync]);
+
+  // Flush imediato ao ocultar/fechar página + retry automático ao voltar online
   useEffect(() => {
     const flushNow = () => {
       saveUserState(activeUidRef.current, stateRef.current);
@@ -155,34 +474,28 @@ function NiloAppShell() {
         flushNow();
       }
     };
+    const handleOnlineSync = () => {
+      if (loadSyncMeta(activeUidRef.current).pending) {
+        void runCloudSync(activeUidRef.current);
+      }
+    };
+    const retryInterval = window.setInterval(() => {
+      const meta = loadSyncMeta(activeUidRef.current);
+      if (meta.pending && !meta.conflict && navigator.onLine) {
+        void runCloudSync(activeUidRef.current);
+      }
+    }, 5000);
+
     window.addEventListener('pagehide', flushNow);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnlineSync);
     return () => {
+      window.clearInterval(retryInterval);
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnlineSync);
     };
-  }, []);
-
-  useEffect(() => {
-    if (!CLOUD_ENABLED) return;
-    if (authSession) {
-      fetchCloudState()
-        .then((res) => {
-          if (res.ok && res.data && typeof res.data === 'object') {
-            setState({ ...hydrateNiloState(res.data), theme: 'light' });
-          }
-        })
-        .catch(() => {});
-    }
-  }, [authSession]);
-
-  useEffect(() => {
-    if (!CLOUD_ENABLED || !authSession) return;
-    const timer = setTimeout(() => {
-      void syncCloudState(state);
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, [state, authSession]);
+  }, [runCloudSync]);
 
   const refreshMarketQuotes = async () => {
     const b3Tickers = stateRef.current.assets
@@ -195,6 +508,7 @@ function NiloAppShell() {
     try {
       const result = await fetchQuotesWithCache(b3Tickers);
       if (result.quotes && Object.keys(result.quotes).length > 0) {
+        skipDirtyRef.current = true;
         setState((prev) => applyQuotesMapToState(prev, result.quotes));
       }
       if (result.fetchedAt) {
@@ -217,21 +531,12 @@ function NiloAppShell() {
       const live = res.quote;
       if (!live) return false;
 
-      const isFii = clean.endsWith('11') && !['BOVA11', 'IVVB11', 'SMAL11', 'HASH11'].includes(clean);
-      const inferredSector: Asset['sector'] = isFii
-        ? 'FII Híbrido / Renda Urbana'
-        : /^(ITUB|BBDC|SANB|BBAS|BPAC|BBSE|CXSE)/.test(clean)
-        ? 'Bancos e Financeiro'
-        : /^(VALE|GGBR|CSNA|USIM|CMIN)/.test(clean)
-        ? 'Mineração e Siderurgia'
-        : /^(ELET|CMIG|CPLE|CPFE|EGIE|TAEE|TRPL|EQTL|ENEV|NEOE)/.test(clean)
-        ? 'Energia Elétrica'
-        : 'Indústria e Bens de Capital';
+      const meta = inferAssetMetadataFromTicker(clean, live.name);
       const newAsset: Asset = {
         ticker: live.ticker,
-        name: live.name,
-        assetClass: isFii ? 'FIIs' : 'Ações',
-        sector: inferredSector,
+        name: live.name || meta.name,
+        assetClass: meta.assetClass,
+        sector: meta.sector,
         price: live.price,
         dayChangePct: live.dayChangePct,
         source: live.source,
@@ -243,7 +548,8 @@ function NiloAppShell() {
             : [{ label: 'Atual', value: live.price }],
         dividendHistory: [],
         risks: ['Verifique balanços trimestrais e comunicados oficiais no RI da companhia.'],
-        sectorNote: 'Cotação atualizada com cache local. Complete indicadores fundamentalistas na aba Atualizar se desejar.',
+        sectorNote:
+          'Cotação atualizada com atraso (~15 min) e cache local. Complete indicadores fundamentalistas na aba Atualizar se desejar.',
       };
 
       handleAddAsset(newAsset);
@@ -257,7 +563,7 @@ function NiloAppShell() {
   };
 
   useEffect(() => {
-    if (!CLOUD_ENABLED) return;
+    if (!MARKET_QUOTES_ENABLED) return;
 
     void refreshMarketQuotes();
     const interval = window.setInterval(() => {
@@ -594,24 +900,148 @@ function NiloAppShell() {
     setAuthError('');
     const { session, state: nextState } = startLocalProfileSession(name, email);
     setAuthSession(session);
+    skipDirtyRef.current = true;
     setState({ ...nextState, theme: 'light' });
+  };
+
+  const handleGoogleLogin = async () => {
+    setAuthError('');
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const msg = getFirebaseAuthErrorMessage(err);
+      setAuthError(msg);
+      throw new Error(msg);
+    }
+  };
+
+  const handleEmailLogin = async (email: string, password: string) => {
+    setAuthError('');
+    try {
+      await signInWithEmail(email, password);
+    } catch (err) {
+      const msg = getFirebaseAuthErrorMessage(err);
+      setAuthError(msg);
+      throw new Error(msg);
+    }
+  };
+
+  const handleEmailSignUp = async (name: string, email: string, password: string) => {
+    setAuthError('');
+    try {
+      await signUpWithEmail(name, email, password);
+    } catch (err) {
+      const msg = getFirebaseAuthErrorMessage(err);
+      setAuthError(msg);
+      throw new Error(msg);
+    }
+  };
+
+  const handleResetPassword = async (email: string) => {
+    setAuthError('');
+    try {
+      await sendPasswordReset(email);
+    } catch (err) {
+      const msg = getFirebaseAuthErrorMessage(err);
+      setAuthError(msg);
+      throw new Error(msg);
+    }
+  };
+
+  const handleRestoreCloudVersion = async () => {
+    if (!isRealFirebaseUser) return;
+    const res = await fetchCloudState();
+    if (!res.ok || !res.data) {
+      setSyncStatusMessage('Não foi possível restaurar. Dados locais preservados.');
+      throw new Error(res.message);
+    }
+    const remoteValid = res.data.state
+      ? validateState(res.data.state)
+      : createFreshAccountState(
+          authSession?.name ?? state.profile.name,
+          authSession?.email ?? state.profile.email
+        );
+    if (!remoteValid) {
+      setSyncStatusMessage('Não foi possível restaurar. Dados locais preservados.');
+      throw new Error('Estado da nuvem inválido.');
+    }
+    const hydrated = { ...hydrateNiloState(remoteValid), theme: 'light' as const };
+    skipDirtyRef.current = true;
+    setState(hydrated);
+    saveUserState(activeUid, hydrated);
+    const nextMeta: SyncMeta = {
+      version: res.data.version,
+      pending: false,
+      conflict: false,
+      lastSyncedAt: res.data.updatedAt ?? new Date().toISOString(),
+    };
+    saveSyncMeta(activeUid, nextMeta);
+    setSyncMeta(nextMeta);
+    setSyncStatusMessage('Sincronizado.');
+  };
+
+  const handleKeepLocalOnConflict = async () => {
+    if (!isRealFirebaseUser) return;
+    const fetchRes = await fetchCloudState();
+    if (!fetchRes.ok || !fetchRes.data) {
+      toast.error('Falha ao consultar versão atual da nuvem.');
+      return;
+    }
+    const putRes = await syncCloudState(stateRef.current, fetchRes.data.version);
+    if (putRes.ok && putRes.data) {
+      const nextMeta: SyncMeta = {
+        version: putRes.data.version,
+        pending: false,
+        conflict: false,
+        lastSyncedAt: putRes.data.updatedAt ?? new Date().toISOString(),
+      };
+      saveSyncMeta(activeUid, nextMeta);
+      setSyncMeta(nextMeta);
+      setSyncStatusMessage('Sincronizado.');
+      toast.success('Versão local enviada para a nuvem.');
+    } else {
+      toast.error('Não foi possível enviar sua versão local.', putRes.message);
+    }
   };
 
   const handleSignOutLocal = async () => {
     setAuthError('');
+    if (isRealFirebaseUser) {
+      await signOutFirebase().catch(() => {});
+    }
     clearAuthSession();
     setAuthSession(null);
+    skipDirtyRef.current = true;
+    setState({ ...loadUserState(GUEST_UID), theme: 'light' });
+    setSyncMeta({ version: null, pending: false, conflict: false, lastSyncedAt: null });
+    setSyncStatusMessage('');
   };
 
-  const handleDeleteAllAccountData = async () => {
+  const handleDeleteAllAccountData = async (): Promise<boolean> => {
     setAuthError('');
-    if (CLOUD_ENABLED) {
-      await deleteCloudState();
+    if (isRealFirebaseUser && CLOUD_ENABLED) {
+      const delRes = await deleteCloudState();
+      if (!delRes.ok) {
+        setAuthError(delRes.message);
+        return false;
+      }
+      clearUserState(activeUid);
+      clearAuthSession();
+      await signOutFirebase().catch(() => {});
+      setAuthSession(null);
+      skipDirtyRef.current = true;
+      setState(INITIAL_STATE);
+      setSyncMeta({ version: null, pending: false, conflict: false, lastSyncedAt: null });
+      setSyncStatusMessage('');
+      return true;
     }
+
     clearUserState(activeUid);
     clearAuthSession();
     setAuthSession(null);
+    skipDirtyRef.current = true;
     setState(INITIAL_STATE);
+    return true;
   };
 
   const handleCompleteLessonQuiz = (lesson: AcademyLesson) => {
@@ -772,10 +1202,55 @@ function NiloAppShell() {
   useEffect(() => {
     const handlePopState = () => {
       setCurrentPath(window.location.pathname);
+      if (authModalOpen) {
+        setAuthModalOpen(false);
+        return;
+      }
+      if (notificationsOpen) {
+        setNotificationsOpen(false);
+        return;
+      }
+      if (activeTab === 'financas' && financasSubTab !== 'visao') {
+        setFinancasSubTab('visao');
+        return;
+      }
+      if (activeTab === 'investir' && investirSubTab === 'ficha') {
+        setInvestirSubTab('buscar');
+        return;
+      }
+      if (activeTab === 'investir' && investirSubTab !== 'hub') {
+        setInvestirSubTab('hub');
+        return;
+      }
+      if (activeTab === 'menu' && menuSubView !== 'hub') {
+        setMenuSubView('hub');
+        return;
+      }
+      if (activeTab !== 'inicio') {
+        setActiveTab('inicio');
+      }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [activeTab, financasSubTab, investirSubTab, menuSubView, notificationsOpen, authModalOpen]);
+
+  // Empilha entrada leve no histórico ao abrir subtelas ou modais no Android/navegador
+  const hasOverlayOrSubview =
+    authModalOpen ||
+    notificationsOpen ||
+    (activeTab === 'financas' && financasSubTab !== 'visao') ||
+    (activeTab === 'investir' && investirSubTab !== 'hub') ||
+    (activeTab === 'menu' && menuSubView !== 'hub');
+
+  useEffect(() => {
+    if (
+      hasOverlayOrSubview &&
+      window.location.pathname === '/' &&
+      !window.history.state?.niloSubview
+    ) {
+      window.history.pushState({ niloSubview: true }, '', '/');
+    }
+  }, [hasOverlayOrSubview]);
 
   if (['/privacidade', '/termos', '/excluir-conta'].includes(currentPath)) {
     return (
@@ -794,6 +1269,32 @@ function NiloAppShell() {
   return (
     <div className="min-h-screen bg-fundo text-texto flex flex-col">
       <OfflineBanner />
+      {swUpdateAction && (
+        <div
+          role="region"
+          aria-label="Atualização disponível"
+          className="bg-superficie-suave border-b border-borda-sutil text-petroleo text-xs font-semibold px-4 py-2 flex flex-wrap items-center justify-center gap-3 z-50"
+        >
+          <span>Uma nova versão do Nilo está disponível.</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (syncMetaRef.current.pending || syncInflightRef.current) {
+                toast.info(
+                  'Sincronização em andamento.',
+                  'Aguarde concluir o envio antes de atualizar.'
+                );
+                return;
+              }
+              swUpdateAction();
+            }}
+            className="nilo-botao min-h-[36px] px-3.5 rounded-full bg-petroleo text-superficie text-[11px] font-bold inline-flex items-center gap-1.5"
+          >
+            <RefreshCw size={13} aria-hidden="true" />
+            <span>Atualizar agora</span>
+          </button>
+        </div>
+      )}
       <TopHeader
         activeTab={activeTab}
         onSelectTab={(t, sub) => navigateToTab(t, sub)}
@@ -816,6 +1317,17 @@ function NiloAppShell() {
           navigateToTab('investir', 'ficha');
         }}
         onOpenAuth={() => setAuthModalOpen(true)}
+        authUser={
+          authSession
+            ? {
+                uid: authSession.uid,
+                email: authSession.email,
+                displayName: authSession.name || state.profile.name,
+                provider: authSession.provider,
+              }
+            : null
+        }
+        syncStatusMessage={syncStatusMessage}
       />
 
       <div className="hidden md:block">
@@ -1040,6 +1552,7 @@ function NiloAppShell() {
                         uid: authSession.uid,
                         email: authSession.email,
                         displayName: authSession.name || state.profile.name,
+                        provider: authSession.provider,
                       }
                     : null
                 }
@@ -1096,10 +1609,14 @@ function NiloAppShell() {
                     uid: authSession.uid,
                     email: authSession.email,
                     displayName: authSession.name || state.profile.name,
+                    provider: authSession.provider,
+                    emailVerified: authSession.emailVerified,
                   }
                 : null
             }
             authError={authError}
+            syncStatusMessage={syncStatusMessage}
+            hasSyncConflict={syncMeta.conflict}
             lgpdAccepted={state.profile.lgpdConsentAccepted}
             defaultName={state.profile.name}
             defaultEmail={state.profile.email}
@@ -1115,6 +1632,14 @@ function NiloAppShell() {
                 },
               }))
             }
+            onGoogleLogin={handleGoogleLogin}
+            onEmailLogin={handleEmailLogin}
+            onEmailSignUp={handleEmailSignUp}
+            onResetPassword={handleResetPassword}
+            onResendVerification={resendVerificationEmail}
+            onSyncNow={() => runCloudSync(activeUid, true)}
+            onRestoreCloudVersion={handleRestoreCloudVersion}
+            onKeepLocalOnConflict={handleKeepLocalOnConflict}
             onSaveLocalProfile={handleSaveLocalProfile}
             onSignOutLocal={handleSignOutLocal}
             onExportBackup={handleExportBackup}
