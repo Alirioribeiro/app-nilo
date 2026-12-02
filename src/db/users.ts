@@ -1,7 +1,9 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from './index.ts';
-import { communityPosts, postLikes, userStates, users } from './schema.ts';
+import { communityLikes, communityPosts, userStates, users } from './schema.ts';
+
+export const postLikes = communityLikes;
 
 function requireDb() {
   if (!db) {
@@ -73,28 +75,29 @@ export async function upsertUserStateByUid(
 
     if (existing.length === 0) {
       if (typeof clientVersion === 'number' && clientVersion > 1) {
-        const err = new Error('CONFLICT_VERSION');
-        (err as unknown as { statusCode: number }).statusCode = 409;
-        throw err;
+        return null;
       }
       const [created] = await tx
         .insert(userStates)
         .values({
           userId: user.id,
           stateJson,
-          stateVersion: 1,
+          version: 1,
           updatedAt: new Date(),
         })
         .returning();
       return created;
     }
 
-    const currentDbVersion = existing[0].stateVersion;
+    const currentDbVersion = existing[0].version;
     if (
       typeof clientVersion === 'number' &&
       Number.isInteger(clientVersion) &&
       clientVersion !== currentDbVersion
     ) {
+      if (clientVersion < currentDbVersion) {
+        return null;
+      }
       const err = new Error('CONFLICT_VERSION');
       (err as unknown as { statusCode: number }).statusCode = 409;
       throw err;
@@ -104,10 +107,10 @@ export async function upsertUserStateByUid(
       .update(userStates)
       .set({
         stateJson,
-        stateVersion: currentDbVersion + 1,
+        version: currentDbVersion + 1,
         updatedAt: new Date(),
       })
-      .where(and(eq(userStates.userId, user.id), eq(userStates.stateVersion, currentDbVersion)))
+      .where(and(eq(userStates.userId, user.id), eq(userStates.version, currentDbVersion)))
       .returning();
 
     if (updatedRows.length === 0) {
@@ -120,13 +123,23 @@ export async function upsertUserStateByUid(
   });
 }
 
-export async function listCommunityPosts(uid?: string) {
+export async function listCommunityPosts(limitOrUid?: number | string, maybeUid?: string) {
   const database = requireDb();
+  let limit = 30;
+  let uid: string | undefined = undefined;
+
+  if (typeof limitOrUid === 'number') {
+    limit = limitOrUid;
+    uid = maybeUid;
+  } else if (typeof limitOrUid === 'string') {
+    uid = limitOrUid;
+  }
+
   const posts = await database
     .select()
     .from(communityPosts)
     .orderBy(desc(communityPosts.createdAt))
-    .limit(30);
+    .limit(limit);
 
   if (!uid) {
     return posts.map((p) => ({ ...p, userLiked: false }));
@@ -139,8 +152,8 @@ export async function listCommunityPosts(uid?: string) {
 
   const likes = await database
     .select()
-    .from(postLikes)
-    .where(eq(postLikes.userId, userRows[0].id));
+    .from(communityLikes)
+    .where(eq(communityLikes.userId, userRows[0].id));
 
   const likedPostIds = new Set(likes.map((l) => l.postId));
 
@@ -180,7 +193,8 @@ export async function togglePostLike(
   uid: string,
   email: string,
   displayName: string,
-  postId: number
+  postId: number,
+  _desiredState?: boolean
 ): Promise<{ likes: number; userLiked: boolean } | null> {
   const database = requireDb();
   const user = await getOrCreateUser(uid, email, displayName);
@@ -198,15 +212,15 @@ export async function togglePostLike(
 
     const existingLike = await tx
       .select()
-      .from(postLikes)
-      .where(and(eq(postLikes.userId, user.id), eq(postLikes.postId, postId)))
+      .from(communityLikes)
+      .where(and(eq(communityLikes.userId, user.id), eq(communityLikes.postId, postId)))
       .limit(1);
 
     let liked = false;
     if (existingLike.length > 0) {
       await tx
-        .delete(postLikes)
-        .where(and(eq(postLikes.userId, user.id), eq(postLikes.postId, postId)));
+        .delete(communityLikes)
+        .where(and(eq(communityLikes.userId, user.id), eq(communityLikes.postId, postId)));
       await tx
         .update(communityPosts)
         .set({
@@ -216,7 +230,7 @@ export async function togglePostLike(
       liked = false;
     } else {
       await tx
-        .insert(postLikes)
+        .insert(communityLikes)
         .values({ userId: user.id, postId })
         .onConflictDoNothing();
       await tx
@@ -241,13 +255,15 @@ export async function togglePostLike(
   });
 }
 
+export const setPostLike = togglePostLike;
+
 export async function deleteUserAccountData(uid: string) {
   const database = requireDb();
   const userRows = await database.select().from(users).where(eq(users.uid, uid)).limit(1);
   if (userRows.length > 0) {
     const userId = userRows[0].id;
     await database.transaction(async (tx) => {
-      await tx.delete(postLikes).where(eq(postLikes.userId, userId));
+      await tx.delete(communityLikes).where(eq(communityLikes.userId, userId));
       await tx.delete(userStates).where(eq(userStates.userId, userId));
       await tx.delete(communityPosts).where(eq(communityPosts.userId, userId));
       await tx.delete(users).where(eq(users.id, userId));

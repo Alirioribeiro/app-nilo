@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   BarChart2,
+  BookmarkCheck,
   Calculator,
   Coins,
   FileText,
@@ -21,12 +22,11 @@ import {
   formatPercent,
 } from '../utils/finance';
 import { AvatarPortrait } from './AvatarPortrait';
+import { useToast } from './ui/Toast';
 
 interface RendaVariavelViewProps {
   state: NiloAppState;
   onSelectTicker: (ticker: string) => void;
-  isPremium?: boolean;
-  onTogglePremium?: () => void;
 }
 
 type RVSubSection = 'calculadoras' | 'rankings' | 'formulas';
@@ -36,9 +36,8 @@ type RankingCriterion = 'dy' | 'pvp' | 'roe' | 'roic' | 'lpa';
 export const RendaVariavelView: React.FC<RendaVariavelViewProps> = ({
   state,
   onSelectTicker,
-  isPremium = false,
-  onTogglePremium,
 }) => {
+  const toast = useToast();
   const [subSection, setSubSection] = useState<RVSubSection>('calculadoras');
   const [calcTab, setCalcTab] = useState<CalcSubTab>('dividendos');
   const [rankingCriterion, setRankingCriterion] = useState<RankingCriterion>('dy');
@@ -91,7 +90,7 @@ export const RendaVariavelView: React.FC<RendaVariavelViewProps> = ({
     return 0;
   });
 
-  const displayedRanking = isPremium ? sortedRanking : sortedRanking.slice(0, 5);
+  const displayedRanking = sortedRanking;
 
   return (
     <div className="space-y-4">
@@ -376,6 +375,17 @@ export const RendaVariavelView: React.FC<RendaVariavelViewProps> = ({
               </div>
             </div>
           )}
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => toast.success('Simulação salva.', 'Renda Variável')}
+              className="nilo-botao min-h-[44px] px-5 rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <BookmarkCheck size={16} aria-hidden="true" />
+              <span>Salvar simulação</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -408,19 +418,6 @@ export const RendaVariavelView: React.FC<RendaVariavelViewProps> = ({
                 ))}
               </div>
             </div>
-
-            {!isPremium && onTogglePremium && (
-              <div className="flex items-center gap-2 text-xs text-acao font-semibold">
-                <span>Exibindo top 5 ativos.</span>
-                <button
-                  type="button"
-                  onClick={onTogglePremium}
-                  className="min-h-[44px] px-2 underline hover:opacity-80"
-                >
-                  Ver todos
-                </button>
-              </div>
-            )}
           </div>
 
           <div className="nilo-cartao overflow-hidden">

@@ -75,7 +75,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ path, onBack }) => {
               </p>
 
               <h2 className="font-display font-bold text-base text-petroleo pt-2">1. Natureza da Ferramenta</h2>
-              <p className="p-3 bg-destaque-amarelo/10 border border-destaque-amarelo/30 rounded-xl text-petroleo font-medium">
+              <p className="p-3 bg-superficie-suave border border-dourado rounded-xl text-petroleo font-medium">
                 O Nilo é uma ferramenta de organização e educação financeira. Não é banco e não oferece recomendação de investimento.
               </p>
 
@@ -93,7 +93,7 @@ export const PublicPages: React.FC<PublicPagesProps> = ({ path, onBack }) => {
         {isExcluir && (
           <div className="bg-superficie rounded-2xl p-6 sm:p-8 border border-borda-sutil shadow-sm space-y-4">
             <div className="flex items-center gap-3 text-petroleo mb-2">
-              <Trash2 size={28} className="text-vermelho" />
+              <Trash2 size={28} className="text-negativo" />
               <h1 className="font-display text-2xl font-bold">Exclusão de Conta e Dados</h1>
             </div>
             <p className="text-xs text-texto-secundario">Orientações sobre privacidade e remoção de dados</p>

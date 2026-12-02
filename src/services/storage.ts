@@ -110,10 +110,17 @@ export function startLocalProfileSession(
 
 export function mergeWidgets(saved?: DashboardWidgetConfig[]): DashboardWidgetConfig[] {
   if (!Array.isArray(saved) || saved.length === 0) return DEFAULT_WIDGETS;
-  const savedIds = new Set(saved.map((w) => w.id));
-  const missing = DEFAULT_WIDGETS.filter((dw) => !savedIds.has(dw.id));
-  if (missing.length === 0) return saved;
-  const result = [...saved];
+  const normalizedSaved = saved.map((w) => ({
+    ...w,
+    size: w.size ?? 'M',
+  }));
+  const savedIds = new Set(normalizedSaved.map((w) => w.id));
+  const missing = DEFAULT_WIDGETS.filter((dw) => !savedIds.has(dw.id)).map((dw) => ({
+    ...dw,
+    size: dw.size ?? ('M' as const),
+  }));
+  if (missing.length === 0) return normalizedSaved;
+  const result = [...normalizedSaved];
   const idxAfterMetrics = result.findIndex((w) => w.id === 'indicadores_mes');
   if (idxAfterMetrics >= 0) {
     result.splice(idxAfterMetrics + 1, 0, ...missing);
@@ -162,7 +169,13 @@ export function hydrateNiloState(parsed: Partial<NiloAppState>): NiloAppState {
       ...INITIAL_STATE.prioritizationWeights,
       ...parsed.prioritizationWeights,
     },
-    gamification: { ...INITIAL_STATE.gamification, ...parsed.gamification },
+    gamification: {
+      ...INITIAL_STATE.gamification,
+      ...parsed.gamification,
+      favoriteLessons: Array.isArray(parsed.gamification?.favoriteLessons)
+        ? parsed.gamification.favoriteLessons
+        : [],
+    },
     avatar: {
       ...INITIAL_STATE.avatar,
       ...parsed.avatar,

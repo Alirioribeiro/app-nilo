@@ -18,6 +18,11 @@ import {
   calcSyntheticCoveredCall,
   calcSecuredPut,
   calcTargetPriceForTargetYield,
+  calcCompoundInterest,
+  calcGrahamFairPrice,
+  calcBazinCeilingPrice,
+  getRecurrenceOccurrenceDate,
+  splitInstallmentsExactCents,
 } from '../src/utils/finance.ts';
 import { localRuleBasedEngine } from '../src/services/assistant.ts';
 import { generateDiagnosticReport } from '../src/services/logger.ts';
@@ -436,6 +441,39 @@ describe('6. Testes do Assistente Nilo Conversacional e Diagnóstico', () => {
     assert.equal(raw.includes('Alirio'), false, 'Diagnóstico não deve conter nome de usuário');
   });
 });
+
+describe('7. Testes ALT-415 (Recorrência, Parcelamento em Centavos e Calculadoras)', () => {
+  it('ajusta dia 31 para 28/29 em fevereiro e restaura 31 em março', () => {
+    assert.equal(getRecurrenceOccurrenceDate(31, 2026, 0), '2026-01-31');
+    assert.equal(getRecurrenceOccurrenceDate(31, 2026, 1), '2026-02-28');
+    assert.equal(getRecurrenceOccurrenceDate(31, 2024, 1), '2024-02-29');
+    assert.equal(getRecurrenceOccurrenceDate(31, 2026, 2), '2026-03-31');
+  });
+
+  it('divide parcelamento em centavos exatos com soma igual ao total', () => {
+    const parts = splitInstallmentsExactCents(100, 3);
+    assert.deepEqual(parts, [33.34, 33.33, 33.33]);
+    const totalCents = parts.reduce((acc, v) => acc + Math.round(v * 100), 0);
+    assert.equal(totalCents, 10000);
+  });
+
+  it('valida juros compostos, Bazin, Graham, Put e Venda Coberta com precisão', () => {
+    const annualRateFor1PctMonth = (Math.pow(1.01, 12) - 1) * 100;
+    const comp = calcCompoundInterest(1000, 0, annualRateFor1PctMonth, 1);
+    assertApprox(comp.finalBalance, 1126.825, 0.01, 'Juros compostos 1% a.m. em 12 meses');
+
+    assertApprox(calcBazinCeilingPrice(1.2, 6)!, 20.0, 1e-4, 'Bazin 1.20 / 6%');
+    assertApprox(calcGrahamFairPrice(2, 5)!, 15.0, 1e-4, 'Graham sqrt(22.5 * 2 * 5)');
+
+    const put = calcSecuredPut(10, 0.5);
+    assertApprox(put.effectiveBuyPrice, 9.5, 1e-4, 'Put strike 10 premio 0.50');
+
+    const cc = calcSyntheticCoveredCall(12, 12, 0.4);
+    assertApprox(cc.effectiveBuyPrice, 11.6, 1e-4, 'Covered Call S=12 P=0.40');
+    assertApprox(cc.maxProfit, 0.4, 1e-4, 'Covered Call maxProfit');
+  });
+});
+
 
 
 

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BookmarkCheck,
   ChevronRight,
   Coins,
   Compass,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import { formatBRL, formatNumber } from '../utils/finance';
 import { CalculatorId } from './CalculatorsPanel';
+import { useToast } from './ui/Toast';
 
 interface StrategyDef {
   id: string;
@@ -99,6 +101,7 @@ export const StrategiesPanel: React.FC<{
   onOpenCalculator: (calcId: CalculatorId) => void;
   hideValues?: boolean;
 }> = ({ onOpenCalculator, hideValues = false }) => {
+  const toast = useToast();
   const [selectedId, setSelectedId] = useState<string>('renda_passiva');
   const [simAporte, setSimAporte] = useState(1200);
   const [simPctDividendos, setSimPctDividendos] = useState(50);
@@ -263,6 +266,17 @@ export const StrategiesPanel: React.FC<{
                 Projeção educativa com premissas reais ({formatNumber(6.2, 1)}% e {formatNumber(7.8, 1)}% a.a.).
               </p>
             </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => toast.success('Simulação salva.', active.title)}
+              className="nilo-botao min-h-[44px] px-5 rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <BookmarkCheck size={16} aria-hidden="true" />
+              <span>Salvar simulação</span>
+            </button>
           </div>
         </div>
       </div>

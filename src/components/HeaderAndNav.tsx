@@ -6,19 +6,22 @@ import {
   Coins,
   Eye,
   EyeOff,
-  GraduationCap,
-  Home,
-  Menu,
   Settings,
-  TrendingUp,
   Trophy,
   User,
-  Wallet,
 } from 'lucide-react';
 import { FEATURES } from '../config/features';
 import { Asset, EquippedAvatar, MainTab } from '../types/nilo';
 import { formatBRL, formatPercent } from '../utils/finance';
 import { UserAvatarCircle } from './AvatarPortrait';
+import {
+  NiloAcademyIcon,
+  NiloHomeIcon,
+  NiloIconProps,
+  NiloInvestIcon,
+  NiloMenuIcon,
+  NiloWalletIcon,
+} from './ui/NiloIcons';
 
 const SHOW_XP = FEATURES.xpGamification;
 
@@ -44,12 +47,12 @@ interface HeaderProps {
 const PRIMARY_NAV_ITEMS: {
   id: MainTab;
   label: string;
-  Icon: React.ComponentType<{ size?: number; className?: string }>;
+  Icon: React.ComponentType<NiloIconProps>;
 }[] = [
-  { id: 'inicio', label: 'Início', Icon: Home },
-  { id: 'financas', label: 'Finanças', Icon: Wallet },
-  { id: 'investir', label: 'Investir', Icon: TrendingUp },
-  { id: 'academia', label: 'Academia', Icon: GraduationCap },
+  { id: 'inicio', label: 'Início', Icon: NiloHomeIcon },
+  { id: 'financas', label: 'Finanças', Icon: NiloWalletIcon },
+  { id: 'investir', label: 'Investir', Icon: NiloInvestIcon },
+  { id: 'academia', label: 'Academia', Icon: NiloAcademyIcon },
 ];
 
 export const TopHeader: React.FC<HeaderProps> = ({
@@ -204,7 +207,7 @@ export const TopHeader: React.FC<HeaderProps> = ({
             className="relative min-w-[44px] min-h-[44px] w-11 h-11 flex items-center justify-center rounded-full text-petroleo hover:bg-fundo active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
             aria-label={`Notificações (${unreadNotifications} não lidas)`}
           >
-            <Bell size={24} />
+            <Bell size={22} strokeWidth={1.75} />
             {unreadNotifications > 0 && (
               <span className="absolute top-1.5 right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-dourado text-texto text-[10px] font-bold flex items-center justify-center nilo-numero">
                 {unreadNotifications > 9 ? '9+' : unreadNotifications}
@@ -228,7 +231,7 @@ export const TopHeader: React.FC<HeaderProps> = ({
             aria-current={activeTab === 'menu' ? 'page' : undefined}
             title="Menu e configurações"
           >
-            <Menu size={24} />
+            <NiloMenuIcon size={24} />
           </button>
         </div>
       </div>
@@ -256,7 +259,7 @@ export const TopHeader: React.FC<HeaderProps> = ({
                     : 'font-semibold text-texto-secundario hover:text-petroleo hover:bg-fundo'
                 }`}
               >
-                <Icon size={24} className="shrink-0" />
+                <Icon size={24} filled={isActive} className="shrink-0" />
                 <span>{label}</span>
               </button>
             );
@@ -340,7 +343,7 @@ export const BottomTabBar: React.FC<{
                   : 'text-texto-secundario hover:text-petroleo hover:bg-fundo'
               }`}
             >
-              <Icon size={24} className={isActive ? 'text-dourado' : ''} />
+              <Icon size={24} filled={isActive} className={isActive ? 'text-superficie' : ''} />
               <span
                 className={`text-[11px] leading-none whitespace-nowrap ${
                   isActive ? 'font-bold text-superficie' : 'font-semibold text-texto-secundario'

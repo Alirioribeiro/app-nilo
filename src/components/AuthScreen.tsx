@@ -14,6 +14,8 @@ import {
 import { CLOUD_ENABLED } from '../services/cloud';
 import { AvatarPortrait } from './AvatarPortrait';
 import { useOnlineStatus } from './PWAInstallButton';
+import { Dialog } from './ui/Dialog';
+import { useToast } from './ui/Toast';
 
 interface AuthScreenProps {
   open: boolean;
@@ -45,6 +47,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onDeleteAllAccountData,
 }) => {
   const online = useOnlineStatus();
+  const toast = useToast();
   const [name, setName] = useState(defaultName);
   const [email, setEmail] = useState(defaultEmail);
   const [saving, setSaving] = useState(false);
@@ -68,6 +71,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setSaving(true);
     try {
       await onSaveLocalProfile(name, email);
+      toast.success('Perfil local salvo.');
       onClose();
     } finally {
       setSaving(false);
@@ -75,10 +79,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   const handleDelete = async () => {
+    if (deleting) return;
     setDeleting(true);
     try {
       await onDeleteAllAccountData();
       setConfirmDelete(false);
+      toast.info('Dados locais removidos.');
+      onClose();
     } finally {
       setDeleting(false);
     }
@@ -86,7 +93,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-texto/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-texto/55 flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Perfil local e backup do Nilo"
@@ -156,7 +163,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void onSignOutLocal()}
+                  onClick={async () => {
+                    await onSignOutLocal();
+                    toast.info('Perfil local desconectado.');
+                  }}
                   className="nilo-botao min-h-[44px] px-4 rounded-full bg-petroleo text-superficie text-xs font-bold flex items-center justify-center gap-2 hover:bg-petroleo-medio transition-colors"
                 >
                   <LogOut className="w-4 h-4" />
@@ -172,39 +182,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               )}
 
               <div className="pt-2 border-t border-divisor">
-                {!confirmDelete ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(true)}
-                    className="nilo-botao w-full min-h-[44px] px-4 rounded-full bg-superficie border border-negativo text-xs font-bold text-negativo flex items-center justify-center gap-2 hover:bg-superficie-suave transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    Excluir meus dados do aparelho (LGPD)
-                  </button>
-                ) : (
-                  <div className="rounded-2xl bg-superficie border border-negativo p-3.5 space-y-2.5">
-                    <p className="text-xs font-bold text-negativo">
-                      Deseja apagar permanentemente seus lançamentos, metas e carteira salvos neste aparelho?
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        disabled={deleting}
-                        onClick={() => void handleDelete()}
-                        className="nilo-botao flex-1 min-h-[44px] rounded-full bg-negativo text-superficie text-xs font-bold disabled:opacity-60"
-                      >
-                        {deleting ? 'Excluindo...' : 'Confirmar exclusão'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDelete(false)}
-                        className="nilo-botao flex-1 min-h-[44px] rounded-full bg-fundo border border-divisor text-xs font-bold text-texto"
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="nilo-botao w-full min-h-[44px] px-4 rounded-full bg-superficie border border-negativo text-xs font-bold text-negativo flex items-center justify-center gap-2 hover:bg-superficie-suave transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Excluir meus dados do aparelho (LGPD)
+                </button>
               </div>
             </div>
           ) : (
@@ -303,6 +288,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
         </div>
       </div>
+
+      <Dialog
+        open={confirmDelete}
+        onCancel={() => !deleting && setConfirmDelete(false)}
+        onConfirm={() => void handleDelete()}
+        loading={deleting}
+        title="Excluir dados do aparelho?"
+        description="Deseja apagar permanentemente seus lançamentos, metas e carteira salvos neste aparelho?"
+        confirmLabel={deleting ? 'Excluindo...' : 'Confirmar exclusão'}
+        variant="destructive"
+      />
     </div>
   );
 };

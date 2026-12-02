@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   BookOpen,
   Bookmark,
@@ -38,6 +39,7 @@ import { Avatar3DViewer } from './Avatar3DViewer';
 import { AvatarPortrait } from './AvatarPortrait';
 import { useOnlineStatus } from './PWAInstallButton';
 import { CLOUD_ENABLED } from '../services/cloud';
+import { useToast } from './ui/Toast';
 
 export type AcademiaSubTab = 'feed' | 'carteiras' | 'jornada' | 'academia';
 
@@ -90,11 +92,75 @@ interface AcademiaViewProps {
   onReportPost: (postId: string) => void;
   onBlockAuthor: (authorName: string) => void;
   onCompleteLessonQuiz: (lesson: AcademyLesson) => void;
+  onToggleFavoriteLesson?: (lessonId: string) => void;
   onCompleteChallenge: (challengeId: string, xp: number, coins: number, title: string) => void;
   onNavigateTab: (tab: MainTab, subview?: string) => void;
   onOpenAssistant?: () => void;
   isAuthenticated?: boolean;
 }
+
+const GLOSSARY_TERMS: { term: string; category: string; summary: string }[] = [
+  {
+    term: 'P/L (Preço sobre Lucro)',
+    category: 'Valuation',
+    summary:
+      'Indica quantos anos de lucro atual seriam necessários para pagar o preço da ação, mantendo o lucro constante.',
+  },
+  {
+    term: 'P/VP (Preço sobre Valor Patrimonial)',
+    category: 'Valuation',
+    summary:
+      'Compara o preço de mercado ao patrimônio líquido por ação ou cota. Abaixo de 1 pode sugerir desconto, exigindo análise de qualidade.',
+  },
+  {
+    term: 'Dividend Yield (DY)',
+    category: 'Proventos',
+    summary:
+      'Relação percentual entre os dividendos pagos nos últimos 12 meses e a cotação atual do ativo.',
+  },
+  {
+    term: 'Yield on Cost (YoC)',
+    category: 'Proventos',
+    summary:
+      'Retorno anual em proventos calculado sobre o seu preço médio histórico de aquisição, e não sobre a cotação de hoje.',
+  },
+  {
+    term: 'ROE e ROIC',
+    category: 'Qualidade',
+    summary:
+      'ROE mede retorno sobre o patrimônio líquido; ROIC mede retorno sobre todo o capital investido (próprio + dívidas).',
+  },
+  {
+    term: 'Preço-Teto (Bazin)',
+    category: 'Estratégia',
+    summary:
+      'Preço máximo de compra calculado como Dividendo Anual Sustentável dividido pelo retorno mínimo desejado (ex.: 6% ao ano).',
+  },
+  {
+    term: 'Preço Justo (Graham)',
+    category: 'Estratégia',
+    summary:
+      'Estimativa clássica dada por √(22,5 × LPA × VPA), aplicada apenas a empresas lucrativas fora do setor financeiro.',
+  },
+  {
+    term: 'Margem de Segurança',
+    category: 'Gestão de Risco',
+    summary:
+      'Diferença percentual entre o valor intrínseco estimado e o preço pago, protegendo contra imprevistos e erros de projeção.',
+  },
+  {
+    term: 'Tesouro Selic / CDB 100% CDI',
+    category: 'Reserva',
+    summary:
+      'Ativos pós-fixados de alta liquidez diária e baixa volatilidade, ideais para reserva de emergência.',
+  },
+  {
+    term: 'IPCA+',
+    category: 'Renda Fixa',
+    summary:
+      'Títulos híbridos que pagam a variação oficial da inflação (IPCA) somada a uma taxa real contratada.',
+  },
+];
 
 export const AcademiaView: React.FC<AcademiaViewProps> = ({
   state,
@@ -106,11 +172,13 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
   onReportPost,
   onBlockAuthor,
   onCompleteLessonQuiz,
+  onToggleFavoriteLesson,
   onCompleteChallenge,
   onNavigateTab,
   onOpenAssistant,
   isAuthenticated = false,
 }) => {
+  const toast = useToast();
   const online = useOnlineStatus();
   const [groupFilter, setGroupFilter] = useState('Todos');
   const [postDraft, setPostDraft] = useState('');
@@ -122,6 +190,9 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
   const [activeLesson, setActiveLesson] = useState<AcademyLesson | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [quizFeedback, setQuizFeedback] = useState<string>('');
+  const [academiaToolView, setAcademiaToolView] = useState<'glossario' | 'estudos' | null>(null);
+  const [glossaryQuery, setGlossaryQuery] = useState('');
+  const [studiesFilter, setStudiesFilter] = useState<'favoritas' | 'concluidas'>('favoritas');
 
   const effectiveSubTab: AcademiaSubTab =
     (subTab === 'feed' || subTab === 'carteiras') && !FEATURES.community
@@ -173,6 +244,7 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
       setQuizFeedback(
         'Algumas respostas ainda precisam de revisão. Leia o conteúdo e tente novamente.'
       );
+      toast.error('Revise suas respostas.', 'Releia a aula e tente novamente.');
       return;
     }
     const alreadyDone = state.gamification.passedQuizzes.includes(lesson.id);
@@ -189,6 +261,26 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
           ? 'Revisão concluída! Esta aula já estava marcada como finalizada.'
           : 'Parabéns! Aula concluída com sucesso.'
       );
+    }
+    toast.success('Aula concluída.', lesson.title);
+  };
+
+  const favoriteLessonIds = state.gamification.favoriteLessons ?? [];
+
+  const handleToggleFav = (lesson: AcademyLesson) => {
+    if (!onToggleFavoriteLesson) return;
+    const wasFav = favoriteLessonIds.includes(lesson.id);
+    onToggleFavoriteLesson(lesson.id);
+    if (wasFav) {
+      toast.info('Aula removida dos favoritos.', lesson.title, {
+        actionLabel: 'Desfazer',
+        onAction: () => {
+          onToggleFavoriteLesson(lesson.id);
+          toast.success('Aula favoritada.', lesson.title);
+        },
+      });
+    } else {
+      toast.success('Aula adicionada aos favoritos.', lesson.title);
     }
   };
 
@@ -267,30 +359,57 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
     {
       label: 'Glossário',
       Icon: Award,
-      onClick: () =>
-        document.getElementById('academia-trilhas')?.scrollIntoView({ behavior: 'smooth' }),
+      onClick: () => {
+        setActiveLesson(null);
+        setAcademiaToolView('glossario');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
     },
     {
       label: 'Meus estudos',
       Icon: Bookmark,
       accentGold: true,
-      onClick: () =>
-        FEATURES.xpGamification
-          ? onChangeSubTab('jornada')
-          : document.getElementById('academia-trilhas')?.scrollIntoView({ behavior: 'smooth' }),
+      onClick: () => {
+        setActiveLesson(null);
+        setAcademiaToolView('estudos');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
     },
   ];
 
+  const filteredGlossary = useMemo(() => {
+    const q = glossaryQuery.trim().toLowerCase();
+    if (!q) return GLOSSARY_TERMS;
+    return GLOSSARY_TERMS.filter(
+      (g) =>
+        g.term.toLowerCase().includes(q) ||
+        g.category.toLowerCase().includes(q) ||
+        g.summary.toLowerCase().includes(q)
+    );
+  }, [glossaryQuery]);
+
+  const studyLessons = useMemo(() => {
+    const list =
+      studiesFilter === 'favoritas'
+        ? allLessons.filter(({ lesson }) => favoriteLessonIds.includes(lesson.id))
+        : allLessons.filter(({ lesson }) =>
+            state.gamification.completedLessons.includes(lesson.id)
+          );
+    return list;
+  }, [allLessons, favoriteLessonIds, state.gamification.completedLessons, studiesFilter]);
+
   return (
     <div className="w-full max-w-[1120px] mx-auto space-y-4">
-      <header className="space-y-1">
-        <h1 className="text-[28px] sm:text-[34px] font-bold tracking-tight text-texto leading-tight">
-          ACADEMIA
-        </h1>
-        <p className="text-[13px] text-texto-secundario">
-          Aprenda fundamentos financeiros e acompanhe seu ritmo de estudos.
-        </p>
-      </header>
+      {!activeLesson && !academiaToolView && (
+        <header className="space-y-1">
+          <h1 className="text-[28px] sm:text-[34px] font-bold tracking-tight text-texto leading-tight">
+            Academia
+          </h1>
+          <p className="text-[13px] text-texto-secundario">
+            Aprenda fundamentos financeiros e acompanhe seu ritmo de estudos.
+          </p>
+        </header>
+      )}
 
       {SEGMENTED_TABS.length > 1 && (
         <div
@@ -758,7 +877,146 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
 
       {effectiveSubTab === 'academia' && (
         <div className="space-y-4">
-          {!activeLesson && (
+          {academiaToolView === 'glossario' && !activeLesson && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setAcademiaToolView(null)}
+                  aria-label="Voltar para Academia"
+                  className="nilo-botao w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-superficie border border-divisor text-petroleo flex items-center justify-center hover:bg-superficie-suave shrink-0"
+                >
+                  <ArrowLeft size={20} />
+                </button>
+                <div className="min-w-0">
+                  <h2 className="text-[22px] font-bold text-texto leading-tight truncate">
+                    Glossário Financeiro
+                  </h2>
+                  <p className="text-[12px] text-texto-secundario">
+                    Termos essenciais da B3, valuation e renda fixa.
+                  </p>
+                </div>
+              </div>
+
+              <div className="nilo-cartao p-4">
+                <div className="relative">
+                  <Search
+                    size={18}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-texto-secundario"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={glossaryQuery}
+                    onChange={(e) => setGlossaryQuery(e.target.value)}
+                    placeholder="Buscar termo (ex.: P/VP, Bazin, ROE, Selic)..."
+                    className="w-full min-h-[44px] pl-10 pr-3 rounded-xl bg-fundo border border-divisor text-sm text-texto placeholder:text-texto-secundario focus:outline-none focus:ring-2 focus:ring-acao"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {filteredGlossary.map((item) => (
+                  <div key={item.term} className="nilo-cartao p-4 space-y-1.5">
+                    <p className="text-[11px] font-bold text-acao">{item.category}</p>
+                    <h3 className="text-[15px] font-bold text-texto">{item.term}</h3>
+                    <p className="text-[12px] text-texto-secundario leading-relaxed">
+                      {item.summary}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {academiaToolView === 'estudos' && !activeLesson && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setAcademiaToolView(null)}
+                    aria-label="Voltar para Academia"
+                    className="nilo-botao w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-superficie border border-divisor text-petroleo flex items-center justify-center hover:bg-superficie-suave shrink-0"
+                  >
+                    <ArrowLeft size={20} />
+                  </button>
+                  <div className="min-w-0">
+                    <h2 className="text-[22px] font-bold text-texto leading-tight truncate">
+                      Meus estudos
+                    </h2>
+                    <p className="text-[12px] text-texto-secundario">
+                      Aulas favoritas e trilhas já concluídas.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {(
+                  [
+                    ['favoritas', `Favoritas (${favoriteLessonIds.length})`],
+                    ['concluidas', `Concluídas (${completedLessonsCount})`],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setStudiesFilter(id)}
+                    className={`nilo-botao min-h-[44px] px-4 rounded-full text-xs font-bold transition-colors ${
+                      studiesFilter === id
+                        ? 'bg-petroleo text-superficie'
+                        : 'bg-superficie-suave text-texto hover:bg-divisor'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {studyLessons.length === 0 ? (
+                <div className="nilo-cartao p-6 flex flex-col items-center gap-2.5 text-center">
+                  <AvatarPortrait mood="analitico" size={48} alt="Nenhuma aula" />
+                  <p className="text-[13px] font-bold text-texto">
+                    {studiesFilter === 'favoritas'
+                      ? 'Nenhuma aula favoritada ainda.'
+                      : 'Nenhuma aula concluída ainda.'}
+                  </p>
+                  <p className="text-[12px] text-texto-secundario max-w-sm">
+                    {studiesFilter === 'favoritas'
+                      ? 'Toque no ícone de marcador em qualquer aula para salvá-la aqui.'
+                      : 'Complete uma aula e o questionário para registrar seu progresso.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {studyLessons.map(({ lesson, module }) => (
+                    <button
+                      key={lesson.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveLesson(lesson);
+                        setQuizFeedback('');
+                      }}
+                      className="nilo-cartao nilo-botao min-h-[72px] p-4 text-left flex items-center justify-between gap-3 hover:border-acao/50"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-acao truncate">
+                          {module.track} · {lesson.durationMin} min
+                        </p>
+                        <p className="text-[14px] font-bold text-texto truncate mt-0.5">
+                          {lesson.title}
+                        </p>
+                      </div>
+                      <ChevronRight size={18} className="text-texto-secundario shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {!activeLesson && !academiaToolView && (
             <>
               {/* Hero de resumo Continue aprendendo (sem barra XP) */}
               <button
@@ -855,58 +1113,77 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
             </>
           )}
 
-          <div
-            id="academia-trilhas"
-            className="nilo-cartao p-4 flex flex-wrap items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3">
-              <span className="w-11 h-11 rounded-full bg-petroleo text-superficie flex items-center justify-center shrink-0">
-                <BookOpen size={24} />
-              </span>
-              <div>
-                <h2 className="text-[15px] font-bold text-texto">
-                  Trilhas da Academia Nilo
-                </h2>
-                <p className="text-[12px] text-texto-secundario">
-                  Aulas, exemplos práticos e questionários de fixação.
+          {!academiaToolView && (
+            <div
+              id="academia-trilhas"
+              className="nilo-cartao p-4 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3">
+                <span className="w-11 h-11 rounded-full bg-petroleo text-superficie flex items-center justify-center shrink-0">
+                  <BookOpen size={24} />
+                </span>
+                <div>
+                  <h2 className="text-[15px] font-bold text-texto">
+                    Trilhas da Academia Nilo
+                  </h2>
+                  <p className="text-[12px] text-texto-secundario">
+                    Aulas, exemplos práticos e questionários de fixação.
+                  </p>
+                </div>
+              </div>
+              <div className="text-right nilo-numero">
+                <p className="text-[11px] text-texto-secundario">Progresso total</p>
+                <p className="text-[13px] font-bold text-petroleo">
+                  {completedLessonsCount} de {totalLessonsCount} aulas concluídas
                 </p>
               </div>
             </div>
-            <div className="text-right nilo-numero">
-              <p className="text-[11px] text-texto-secundario">Progresso total</p>
-              <p className="text-[13px] font-bold text-petroleo">
-                {completedLessonsCount} de {totalLessonsCount} aulas concluídas
-              </p>
-            </div>
-          </div>
+          )}
 
           {activeLesson ? (
             <div className="nilo-cartao p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveLesson(null);
+                      setQuizFeedback('');
+                    }}
+                    aria-label="Voltar às trilhas"
+                    className="nilo-botao w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-superficie-suave border border-divisor text-petroleo flex items-center justify-center hover:bg-divisor shrink-0"
+                  >
+                    <ArrowLeft size={20} />
+                  </button>
                   <AvatarPortrait mood="focado" size={44} alt="Modo foco" className="shrink-0" />
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-[12px] font-bold text-acao nilo-numero">
                       {activeLesson.durationMin} min de leitura
                       {FEATURES.xpGamification
                         ? ` · +${activeLesson.xpReward} XP · +${activeLesson.coinReward} moedas`
                         : ''}
                     </p>
-                    <h3 className="text-[20px] font-bold text-texto">
+                    <h3 className="text-[20px] font-bold text-texto truncate">
                       {activeLesson.title}
                     </h3>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveLesson(null);
-                    setQuizFeedback('');
-                  }}
-                  className="nilo-botao min-h-[44px] px-4 rounded-full bg-superficie-suave text-texto text-[12px] font-semibold hover:bg-divisor shrink-0"
-                >
-                  Voltar às trilhas
-                </button>
+                {onToggleFavoriteLesson && (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleFav(activeLesson)}
+                    className={`nilo-botao min-h-[44px] px-4 rounded-full text-[12px] font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                      favoriteLessonIds.includes(activeLesson.id)
+                        ? 'bg-petroleo text-superficie'
+                        : 'bg-superficie-suave text-texto hover:bg-divisor'
+                    }`}
+                  >
+                    <Bookmark size={16} />
+                    <span>
+                      {favoriteLessonIds.includes(activeLesson.id) ? 'Favorita' : 'Favoritar'}
+                    </span>
+                  </button>
+                )}
               </div>
 
               <div className="space-y-3 text-[14px] text-texto leading-relaxed">
@@ -968,7 +1245,7 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
                 </button>
               </div>
             </div>
-          ) : (
+          ) : !academiaToolView ? (
             <div className="space-y-4">
               {ACADEMY_MODULES.map((mod) => (
                 <div
@@ -996,38 +1273,61 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {mod.lessons.map((les) => {
                       const done = state.gamification.completedLessons.includes(les.id);
+                      const isFav = favoriteLessonIds.includes(les.id);
                       return (
-                        <button
+                        <div
                           key={les.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveLesson(les);
-                            setQuizFeedback('');
-                          }}
-                          className="nilo-botao min-h-[56px] rounded-[12px] bg-superficie-suave hover:bg-divisor border border-divisor p-3.5 text-left transition-colors flex items-center justify-between gap-3"
+                          className="rounded-[12px] bg-superficie-suave border border-divisor p-2.5 flex items-center justify-between gap-2"
                         >
-                          <div className="min-w-0">
-                            <p className="text-[13px] font-bold text-texto truncate">
-                              {les.title}
-                            </p>
-                            <p className="text-[11px] text-texto-secundario mt-0.5 nilo-numero">
-                              {les.durationMin} min
-                              {FEATURES.xpGamification ? ` · +${les.xpReward} XP` : ''}
-                            </p>
-                          </div>
-                          {done ? (
-                            <CheckCircle2 size={22} className="text-positivo shrink-0" />
-                          ) : (
-                            <BookOpen size={20} className="text-petroleo shrink-0" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveLesson(les);
+                              setQuizFeedback('');
+                            }}
+                            className="nilo-botao flex-1 min-h-[44px] px-1 text-left flex items-center justify-between gap-2 min-w-0"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[13px] font-bold text-texto truncate">
+                                {les.title}
+                              </p>
+                              <p className="text-[11px] text-texto-secundario mt-0.5 nilo-numero">
+                                {les.durationMin} min
+                                {FEATURES.xpGamification ? ` · +${les.xpReward} XP` : ''}
+                              </p>
+                            </div>
+                            {done ? (
+                              <CheckCircle2 size={20} className="text-positivo shrink-0" />
+                            ) : (
+                              <BookOpen size={18} className="text-petroleo shrink-0" />
+                            )}
+                          </button>
+                          {onToggleFavoriteLesson && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleFav(les)}
+                              aria-label={
+                                isFav
+                                  ? `Remover ${les.title} dos favoritos`
+                                  : `Favoritar ${les.title}`
+                              }
+                              className={`min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                                isFav
+                                  ? 'bg-petroleo text-superficie'
+                                  : 'text-texto-secundario hover:bg-divisor'
+                              }`}
+                            >
+                              <Bookmark size={18} />
+                            </button>
                           )}
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
                 </div>
               ))}
             </div>
-          )}
+          ) : null}
         </div>
       )}
     </div>

@@ -9,15 +9,15 @@ const TODAY = new Date().toISOString().slice(0, 10);
 const CURRENT_MONTH = TODAY.slice(0, 7);
 
 export const DEFAULT_WIDGETS: NiloAppState['widgets'] = [
-  { id: 'patrimonio', label: 'Patrimônio Total e Rentabilidade', visible: true },
-  { id: 'jornada_avatar', label: 'Jornada do Nilo e Avatar', visible: true },
-  { id: 'acessos_rapidos', label: 'Acessos Rápidos', visible: true },
-  { id: 'meta_aportes', label: 'Meta Mensal de Aportes', visible: true },
-  { id: 'reserva_emergencia', label: 'Reserva de Emergência', visible: true },
-  { id: 'carteira_resumo', label: 'Distribuição da Carteira', visible: true },
-  { id: 'proximas_contas', label: 'Próximas Contas e Vencimentos', visible: true },
-  { id: 'indicadores_mes', label: 'Dividendos e Saúde Financeira', visible: true },
-  { id: 'top3_aportes', label: 'Top 3 Oportunidades (Priorização de Aportes)', visible: true },
+  { id: 'patrimonio', label: 'Patrimônio Total e Rentabilidade', visible: true, size: 'M' },
+  { id: 'jornada_avatar', label: 'Jornada do Nilo e Avatar', visible: true, size: 'M' },
+  { id: 'acessos_rapidos', label: 'Acessos Rápidos', visible: true, size: 'M' },
+  { id: 'meta_aportes', label: 'Meta Mensal de Aportes', visible: true, size: 'M' },
+  { id: 'reserva_emergencia', label: 'Reserva de Emergência', visible: true, size: 'M' },
+  { id: 'carteira_resumo', label: 'Distribuição da Carteira', visible: true, size: 'M' },
+  { id: 'proximas_contas', label: 'Próximas Contas e Vencimentos', visible: true, size: 'M' },
+  { id: 'indicadores_mes', label: 'Dividendos e Saúde Financeira', visible: true, size: 'M' },
+  { id: 'top3_aportes', label: 'Top 3 Oportunidades (Priorização de Aportes)', visible: true, size: 'M' },
 ];
 
 export const STORE_CATALOG: StoreItem[] = [
@@ -1294,6 +1294,7 @@ export const INITIAL_STATE: NiloAppState = {
     xp: 480,
     coins: 650,
     completedLessons: [],
+    favoriteLessons: [],
     passedQuizzes: [],
     completedChallenges: [],
     unlockedItems: [

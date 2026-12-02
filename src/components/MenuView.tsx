@@ -47,12 +47,14 @@ import {
   StoreItem,
   UserProfile,
 } from '../types/nilo';
-import { formatBRL, getLevelInfo } from '../utils/finance';
+import { formatBRL, getLevelInfo, validateBackupState } from '../utils/finance';
 import { Avatar3DViewer } from './Avatar3DViewer';
 import { AvatarPortrait } from './AvatarPortrait';
 import { PWAInstallCard, useOnlineStatus } from './PWAInstallButton';
 import { HelpView } from './HelpView';
 import { CLOUD_ENABLED } from '../services/cloud';
+import { Dialog } from './ui/Dialog';
+import { useToast } from './ui/Toast';
 
 export type MenuSubView =
   | 'hub'
@@ -94,10 +96,10 @@ const ITEM_SWATCH_COLORS: Record<string, string> = {
   roupa_jaqueta_estrategista: '#7D5E13',
   acessorio_oculos_classico: '#0B2E33',
   acessorio_relogio_dourado: '#C9A24A',
-  acessorio_mochila_explorador: '#005F68',
-  acessorio_chapeu_mestre: '#00B8BD',
+  acessorio_mochila_explorador: '#0E5A60',
+  acessorio_chapeu_mestre: '#2A9D8F',
   cenario_turquesa_nilo: '#03454F',
-  cenario_escritorio_paulista: '#005F68',
+  cenario_escritorio_paulista: '#0E5A60',
   cenario_biblioteca_valor: '#007E89',
 };
 
@@ -124,6 +126,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
   onSignOutLocal,
 }) => {
   const online = useOnlineStatus();
+  const toast = useToast();
   const [storeFilter, setStoreFilter] = useState<'todos' | StoreItem['category']>('todos');
   const [storeFeedback, setStoreFeedback] = useState('');
   const [celebrating, setCelebrating] = useState(false);
@@ -132,11 +135,14 @@ export const MenuView: React.FC<MenuViewProps> = ({
   const [otherName, setOtherName] = useState('');
   const [otherCat, setOtherCat] = useState('Liquidez / Caixa');
   const [otherVal, setOtherVal] = useState('');
+  const [assetToDelete, setAssetToDelete] = useState<OtherAssetItem | null>(null);
 
   const [profileDraft, setProfileDraft] = useState<UserProfile>(state.profile);
-  const [profileMsg, setProfileMsg] = useState('');
-  const [backupMsg, setBackupMsg] = useState('');
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [pendingBackupConfirm, setPendingBackupConfirm] = useState<{
+    rawJson: string;
+    summary: string;
+  } | null>(null);
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const effectiveSubView: MenuSubView =
@@ -483,361 +489,414 @@ export const MenuView: React.FC<MenuViewProps> = ({
 
   if (effectiveSubView === 'outros_bens') {
     return (
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const val = Number(otherVal);
-            if (!otherName.trim() || val < 0) return;
-            onAddOtherAsset({
-              name: otherName.trim(),
-              category: otherCat,
-              estimatedValue: val,
-              updatedAt: new Date().toISOString().slice(0, 10),
-            });
-            setOtherName('');
-            setOtherVal('');
-          }}
-          className="nilo-cartao p-5 space-y-3 h-fit"
-        >
-          <h2 className="font-display text-base font-bold text-petroleo">
-            Cadastrar outro bem ou reserva
-          </h2>
-          <input
-            type="text"
-            required
-            placeholder="Ex.: Tesouro Direto, Imóvel, Caixa..."
-            value={otherName}
-            onChange={(e) => setOtherName(e.target.value)}
-            className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto"
-          />
-          <select
-            value={otherCat}
-            onChange={(e) => setOtherCat(e.target.value)}
-            className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto"
+      <>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const val = Number(otherVal);
+              if (!otherName.trim() || Number.isNaN(val) || val < 0) {
+                toast.error('Dados inválidos.', 'Informe um nome e valor válido.');
+                return;
+              }
+              const trimmedName = otherName.trim();
+              onAddOtherAsset({
+                name: trimmedName,
+                category: otherCat,
+                estimatedValue: val,
+                updatedAt: new Date().toISOString().slice(0, 10),
+              });
+              setOtherName('');
+              setOtherVal('');
+              toast.success('Bem adicionado.', trimmedName);
+            }}
+            className="nilo-cartao p-5 space-y-3 h-fit"
           >
-            <option value="Liquidez / Caixa">Liquidez / Caixa</option>
-            <option value="Imóveis">Imóveis</option>
-            <option value="Previdência">Previdência</option>
-            <option value="Outros bens">Outros bens</option>
-          </select>
-          <input
-            type="number"
-            required
-            min={0}
-            step="0.01"
-            placeholder="Valor estimado (R$)"
-            value={otherVal}
-            onChange={(e) => setOtherVal(e.target.value)}
-            className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto nilo-numero"
-          />
-          <button
-            type="submit"
-            className="nilo-botao w-full min-h-[44px] rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <Plus size={18} />
-            <span>Adicionar ao patrimônio</span>
-          </button>
-        </form>
+            <h2 className="font-display text-base font-bold text-petroleo">
+              Cadastrar outro bem ou reserva
+            </h2>
+            <input
+              type="text"
+              required
+              placeholder="Ex.: Tesouro Direto, Imóvel, Caixa..."
+              value={otherName}
+              onChange={(e) => setOtherName(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto"
+            />
+            <select
+              value={otherCat}
+              onChange={(e) => setOtherCat(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto"
+            >
+              <option value="Liquidez / Caixa">Liquidez / Caixa</option>
+              <option value="Imóveis">Imóveis</option>
+              <option value="Previdência">Previdência</option>
+              <option value="Outros bens">Outros bens</option>
+            </select>
+            <input
+              type="number"
+              required
+              min={0}
+              step="0.01"
+              placeholder="Valor estimado (R$)"
+              value={otherVal}
+              onChange={(e) => setOtherVal(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-xs text-texto nilo-numero"
+            />
+            <button
+              type="submit"
+              className="nilo-botao w-full min-h-[44px] rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Plus size={18} />
+              <span>Adicionar ao patrimônio</span>
+            </button>
+          </form>
 
-        <div className="lg:col-span-2 nilo-cartao p-5 space-y-3">
-          <h2 className="font-display text-base font-bold text-petroleo">
-            Outros bens registrados
-          </h2>
-          {state.otherAssets.length === 0 ? (
-            <div className="py-6 flex flex-col items-center gap-2 text-center">
-              <AvatarPortrait mood="analitico" size={44} alt="Nenhum bem extra" />
-              <p className="text-xs text-texto-secundario">
-                Nenhum bem adicional cadastrado até o momento.
-              </p>
-            </div>
-          ) : (
-            <ul className="divide-y divide-divisor">
-              {state.otherAssets.map((oa) => (
-                <li key={oa.id} className="py-3 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-bold text-texto">{oa.name}</p>
-                    <p className="text-xs text-texto-secundario">
-                      {oa.category} · Atualizado {oa.updatedAt}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-display text-sm font-bold text-petroleo nilo-numero">
-                      {formatBRL(oa.estimatedValue, state.hideValues)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteOtherAsset(oa.id)}
-                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-negativo hover:bg-fundo"
-                      aria-label={`Excluir ${oa.name}`}
-                    >
-                      <Trash2 size={18} />
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+          <div className="lg:col-span-2 nilo-cartao p-5 space-y-3">
+            <h2 className="font-display text-base font-bold text-petroleo">
+              Outros bens registrados
+            </h2>
+            {state.otherAssets.length === 0 ? (
+              <div className="py-6 flex flex-col items-center gap-2 text-center">
+                <AvatarPortrait mood="analitico" size={44} alt="Nenhum bem extra" />
+                <p className="text-xs text-texto-secundario">
+                  Nenhum bem adicional cadastrado até o momento.
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-divisor">
+                {state.otherAssets.map((oa) => (
+                  <li key={oa.id} className="py-3 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-texto">{oa.name}</p>
+                      <p className="text-xs text-texto-secundario">
+                        {oa.category} · Atualizado {oa.updatedAt}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-display text-sm font-bold text-petroleo nilo-numero">
+                        {formatBRL(oa.estimatedValue, state.hideValues)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAssetToDelete(oa)}
+                        className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-negativo hover:bg-fundo"
+                        aria-label={`Excluir ${oa.name}`}
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
-      </div>
+
+        <Dialog
+          open={Boolean(assetToDelete)}
+          onCancel={() => setAssetToDelete(null)}
+          onConfirm={() => {
+            if (!assetToDelete) return;
+            const removedName = assetToDelete.name;
+            onDeleteOtherAsset(assetToDelete.id);
+            setAssetToDelete(null);
+            toast.info('Bem removido.', removedName);
+          }}
+          title="Remover bem cadastrado?"
+          description={
+            assetToDelete
+              ? `Deseja remover "${assetToDelete.name}" do seu patrimônio registrado?`
+              : ''
+          }
+          confirmLabel="Remover"
+          variant="destructive"
+        />
+      </>
     );
   }
 
   if (effectiveSubView === 'configuracoes') {
     return (
-      <div className="space-y-4">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onUpdateProfile(profileDraft);
-              setProfileMsg('Perfil e preferências salvos.');
-              setTimeout(() => setProfileMsg(''), 3000);
-            }}
-            className="nilo-cartao p-5 space-y-3"
-          >
-            <h2 className="font-display text-base font-bold text-petroleo">
-              Perfil do Investidor
-            </h2>
-            <label className="block text-xs font-semibold text-texto space-y-1">
-              <span>Nome exibido</span>
-              <input
-                type="text"
-                required
-                value={profileDraft.name}
-                onChange={(e) =>
-                  setProfileDraft({ ...profileDraft, name: e.target.value })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto"
-              />
-            </label>
-            <label className="block text-xs font-semibold text-texto space-y-1">
-              <span>Objetivo principal</span>
-              <select
-                value={profileDraft.objective}
-                onChange={(e) =>
-                  setProfileDraft({
-                    ...profileDraft,
-                    objective: e.target.value as UserProfile['objective'],
-                  })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto"
-              >
-                <option value="Renda passiva">Renda passiva</option>
-                <option value="Crescimento patrimonial">Crescimento patrimonial</option>
-                <option value="Estratégia híbrida">Estratégia híbrida</option>
-                <option value="Proteção patrimonial">Proteção patrimonial</option>
-              </select>
-            </label>
-            <label className="block text-xs font-semibold text-texto space-y-1">
-              <span>Meta mensal de aportes (R$)</span>
-              <input
-                type="number"
-                min={0}
-                value={profileDraft.monthlyContributionGoal}
-                onChange={(e) =>
-                  setProfileDraft({
-                    ...profileDraft,
-                    monthlyContributionGoal: Math.max(0, Number(e.target.value) || 0),
-                  })
-                }
-                className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto nilo-numero"
-              />
-            </label>
-
-            {onToggleHideValues && (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={state.hideValues}
-                onClick={onToggleHideValues}
-                className="nilo-botao w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-fundo border border-divisor flex items-center justify-between gap-3 text-left text-xs font-semibold text-texto"
-              >
-                <span className="flex items-center gap-2">
-                  {state.hideValues ? (
-                    <Eye size={18} className="text-petroleo" />
-                  ) : (
-                    <EyeOff size={18} className="text-petroleo" />
-                  )}
-                  <span>Ocultar valores em R$ na tela</span>
-                </span>
-                <span
-                  className={`font-bold ${
-                    state.hideValues ? 'text-dourado-texto' : 'text-texto-secundario'
-                  }`}
-                >
-                  {state.hideValues ? 'Ativado' : 'Desativado'}
-                </span>
-              </button>
-            )}
-
-            <label className="flex items-center gap-2.5 text-xs text-texto cursor-pointer min-h-[44px]">
-              <input
-                type="checkbox"
-                checked={profileDraft.lgpdConsentAccepted}
-                onChange={(e) =>
-                  setProfileDraft({
-                    ...profileDraft,
-                    lgpdConsentAccepted: e.target.checked,
-                    lgpdConsentDate: new Date().toISOString().slice(0, 10),
-                  })
-                }
-                className="w-5 h-5 accent-petroleo shrink-0"
-              />
-              <span>Consentimento LGPD para armazenamento local no navegador</span>
-            </label>
-            <button
-              type="submit"
-              className="nilo-botao w-full sm:w-auto min-h-[44px] px-5 py-2 rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold transition-colors"
+      <>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onUpdateProfile(profileDraft);
+                toast.success('Perfil atualizado.', 'Suas preferências foram salvas.');
+              }}
+              className="nilo-cartao p-5 space-y-3"
             >
-              Salvar perfil
-            </button>
-            {profileMsg && (
-              <p className="text-xs font-semibold text-positivo">{profileMsg}</p>
-            )}
-          </form>
-
-          <div className="space-y-4">
-            <div className="nilo-cartao p-5 space-y-3">
               <h2 className="font-display text-base font-bold text-petroleo">
-                Backup JSON, Privacidade e Dados (LGPD)
+                Perfil do Investidor
               </h2>
-              <p className="text-xs text-texto-secundario">
-                Exporte ou importe backups JSON a qualquer momento.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={onExportBackup}
-                  className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold flex items-center gap-1.5"
-                >
-                  <Download size={18} />
-                  <span>Exportar JSON</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold flex items-center gap-1.5"
-                >
-                  <Upload size={18} />
-                  <span>Importar JSON</span>
-                </button>
+              <label className="block text-xs font-semibold text-texto space-y-1">
+                <span>Nome exibido</span>
                 <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="application/json"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      const res = onImportBackup(String(reader.result ?? ''));
-                      setBackupMsg(res.message);
-                    };
-                    reader.readAsText(file);
-                    e.target.value = '';
-                  }}
+                  type="text"
+                  required
+                  value={profileDraft.name}
+                  onChange={(e) =>
+                    setProfileDraft({ ...profileDraft, name: e.target.value })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto"
                 />
-              </div>
+              </label>
+              <label className="block text-xs font-semibold text-texto space-y-1">
+                <span>Objetivo principal</span>
+                <select
+                  value={profileDraft.objective}
+                  onChange={(e) =>
+                    setProfileDraft({
+                      ...profileDraft,
+                      objective: e.target.value as UserProfile['objective'],
+                    })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto"
+                >
+                  <option value="Renda passiva">Renda passiva</option>
+                  <option value="Crescimento patrimonial">Crescimento patrimonial</option>
+                  <option value="Estratégia híbrida">Estratégia híbrida</option>
+                  <option value="Proteção patrimonial">Proteção patrimonial</option>
+                </select>
+              </label>
+              <label className="block text-xs font-semibold text-texto space-y-1">
+                <span>Meta mensal de aportes (R$)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={profileDraft.monthlyContributionGoal}
+                  onChange={(e) =>
+                    setProfileDraft({
+                      ...profileDraft,
+                      monthlyContributionGoal: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto nilo-numero"
+                />
+              </label>
 
-              {backupMsg && (
-                <p className="text-xs font-semibold text-acao">{backupMsg}</p>
+              {onToggleHideValues && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={state.hideValues}
+                  onClick={onToggleHideValues}
+                  className="nilo-botao w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-fundo border border-divisor flex items-center justify-between gap-3 text-left text-xs font-semibold text-texto"
+                >
+                  <span className="flex items-center gap-2">
+                    {state.hideValues ? (
+                      <Eye size={18} className="text-petroleo" />
+                    ) : (
+                      <EyeOff size={18} className="text-petroleo" />
+                    )}
+                    <span>Ocultar valores em R$ na tela</span>
+                  </span>
+                  <span
+                    className={`font-bold ${
+                      state.hideValues ? 'text-dourado-texto' : 'text-texto-secundario'
+                    }`}
+                  >
+                    {state.hideValues ? 'Ativado' : 'Desativado'}
+                  </span>
+                </button>
               )}
 
-              <div className="pt-2 border-t border-divisor">
-                {!confirmReset ? (
+              <label className="flex items-center gap-2.5 text-xs text-texto cursor-pointer min-h-[44px]">
+                <input
+                  type="checkbox"
+                  checked={profileDraft.lgpdConsentAccepted}
+                  onChange={(e) =>
+                    setProfileDraft({
+                      ...profileDraft,
+                      lgpdConsentAccepted: e.target.checked,
+                      lgpdConsentDate: new Date().toISOString().slice(0, 10),
+                    })
+                  }
+                  className="w-5 h-5 accent-petroleo shrink-0"
+                />
+                <span>Consentimento LGPD para armazenamento local no navegador</span>
+              </label>
+              <button
+                type="submit"
+                className="nilo-botao w-full sm:w-auto min-h-[44px] px-5 py-2 rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold transition-colors"
+              >
+                Salvar perfil
+              </button>
+            </form>
+
+            <div className="space-y-4">
+              <div className="nilo-cartao p-5 space-y-3">
+                <h2 className="font-display text-base font-bold text-petroleo">
+                  Backup JSON, Privacidade e Dados (LGPD)
+                </h2>
+                <p className="text-xs text-texto-secundario">
+                  Exporte ou importe backups JSON a qualquer momento.
+                </p>
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => setConfirmReset(true)}
+                    onClick={onExportBackup}
+                    className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Download size={18} />
+                    <span>Exportar JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <Upload size={18} />
+                    <span>Importar JSON</span>
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const rawJson = String(reader.result ?? '');
+                        try {
+                          const parsed: unknown = JSON.parse(rawJson);
+                          const validation = validateBackupState(parsed);
+                          if (!validation.valid || !validation.state) {
+                            toast.error(
+                              'Arquivo inválido.',
+                              validation.error ?? 'O arquivo não é um backup válido do Nilo.'
+                            );
+                            return;
+                          }
+                          const st = validation.state;
+                          const txCount = st.transactions?.length ?? 0;
+                          const ptxCount = st.portfolioTransactions?.length ?? 0;
+                          const goalCount = st.goals?.length ?? 0;
+                          setPendingBackupConfirm({
+                            rawJson,
+                            summary: `Este backup contém ${txCount} lançamentos, ${ptxCount} operações em carteira e ${goalCount} metas. A importação substituirá os dados atuais deste aparelho.`,
+                          });
+                        } catch {
+                          toast.error(
+                            'Arquivo inválido.',
+                            'Não foi possível interpretar o arquivo JSON selecionado.'
+                          );
+                        }
+                      };
+                      reader.readAsText(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+
+                <div className="pt-2 border-t border-divisor">
+                  <button
+                    type="button"
+                    onClick={() => setResetDialogOpen(true)}
                     className="nilo-botao min-h-[44px] px-4 py-1.5 rounded-full bg-superficie border border-negativo text-negativo text-xs font-bold flex items-center gap-1.5 hover:bg-fundo"
                   >
                     <RotateCcw size={18} />
                     <span>Excluir dados locais / Restaurar padrão</span>
                   </button>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold text-negativo">
-                      Confirmar reinício dos dados?
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onResetAllData();
-                        setConfirmReset(false);
-                        setBackupMsg('Dados locais reiniciados.');
-                      }}
-                      className="nilo-botao min-h-[44px] px-4 rounded-full bg-negativo text-superficie text-xs font-bold"
-                    >
-                      Confirmar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmReset(false)}
-                      className="nilo-botao min-h-[44px] px-4 rounded-full bg-superficie-suave text-texto text-xs font-bold"
-                    >
-                      Cancelar
-                    </button>
+                </div>
+              </div>
+
+              <div className="nilo-cartao p-5 space-y-3">
+                <h2 className="font-display text-base font-bold text-petroleo">
+                  Perfil Local e Nuvem
+                </h2>
+                <p className="text-xs text-texto-secundario">
+                  {!online
+                    ? 'Sem conexão · Seus dados permanecem salvos localmente no aparelho.'
+                    : !CLOUD_ENABLED
+                    ? 'Sincronização em nuvem e login Google: Disponível em breve. Use Exportar/Importar JSON acima para backup.'
+                    : 'Sincronização em nuvem habilitada.'}
+                </p>
+                {authUser ? (
+                  <div className="space-y-2.5">
+                    <p className="text-xs text-texto">
+                      Perfil local ativo: <strong>{authUser.displayName}</strong> ({authUser.email}).
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {onOpenAuth && (
+                        <button
+                          type="button"
+                          onClick={onOpenAuth}
+                          className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold"
+                        >
+                          Gerenciar perfil e LGPD
+                        </button>
+                      )}
+                      {onSignOutLocal && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await onSignOutLocal();
+                            toast.info('Perfil local desconectado.');
+                          }}
+                          className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold"
+                        >
+                          Alternar perfil local
+                        </button>
+                      )}
+                    </div>
                   </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuth?.()}
+                    className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold"
+                  >
+                    Configurar Perfil Local
+                  </button>
+                )}
+                {authError && (
+                  <p className="text-xs font-semibold text-negativo">{authError}</p>
                 )}
               </div>
-            </div>
 
-            <div className="nilo-cartao p-5 space-y-3">
-              <h2 className="font-display text-base font-bold text-petroleo">
-                Perfil Local e Nuvem
-              </h2>
-              <p className="text-xs text-texto-secundario">
-                {!online
-                  ? 'Sem conexão · Seus dados permanecem salvos localmente no aparelho.'
-                  : !CLOUD_ENABLED
-                  ? 'Sincronização em nuvem e login Google: Disponível em breve. Use Exportar/Importar JSON acima para backup.'
-                  : 'Sincronização em nuvem habilitada.'}
-              </p>
-              {authUser ? (
-                <div className="space-y-2.5">
-                  <p className="text-xs text-texto">
-                    Perfil local ativo: <strong>{authUser.displayName}</strong> ({authUser.email}).
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {onOpenAuth && (
-                      <button
-                        type="button"
-                        onClick={onOpenAuth}
-                        className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold"
-                      >
-                        Gerenciar perfil e LGPD
-                      </button>
-                    )}
-                    {onSignOutLocal && (
-                      <button
-                        type="button"
-                        onClick={() => void onSignOutLocal()}
-                        className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold"
-                      >
-                        Alternar perfil local
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth?.()}
-                  className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-petroleo text-superficie text-xs font-bold"
-                >
-                  Configurar Perfil Local
-                </button>
-              )}
-              {authError && (
-                <p className="text-xs font-semibold text-negativo">{authError}</p>
-              )}
+              <PWAInstallCard />
             </div>
-
-            <PWAInstallCard />
           </div>
         </div>
-      </div>
+
+        <Dialog
+          open={Boolean(pendingBackupConfirm)}
+          onCancel={() => setPendingBackupConfirm(null)}
+          onConfirm={() => {
+            if (!pendingBackupConfirm) return;
+            const res = onImportBackup(pendingBackupConfirm.rawJson);
+            setPendingBackupConfirm(null);
+            if (res.ok) {
+              toast.success('Backup restaurado.', res.message);
+            } else {
+              toast.error('Erro ao restaurar backup.', res.message);
+            }
+          }}
+          title="Confirmar importação de backup?"
+          description={pendingBackupConfirm?.summary}
+          confirmLabel="Restaurar backup"
+        />
+
+        <Dialog
+          open={resetDialogOpen}
+          onCancel={() => setResetDialogOpen(false)}
+          onConfirm={() => {
+            onResetAllData();
+            setResetDialogOpen(false);
+            toast.info('Dados locais restaurados.');
+          }}
+          title="Restaurar dados padrão?"
+          description="Todos os seus lançamentos, metas e operações em carteira salvos localmente serão removidos e substituídos pelo estado inicial."
+          confirmLabel="Restaurar padrão"
+          variant="destructive"
+        />
+      </>
     );
   }
 

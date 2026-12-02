@@ -42,6 +42,7 @@ import {
   formatNumber,
   formatPercent,
   scoreAssetsForAporte,
+  validatePortfolioSellTransactions,
 } from '../utils/finance';
 import { CalculatorsPanel, CalculatorId } from './CalculatorsPanel';
 import { AllocationDonut, NILO_CHART_COLORS, TrendAreaChart } from './Charts';
@@ -50,6 +51,7 @@ import { StrategiesPanel } from './StrategiesPanel';
 import { RendaVariavelView } from './RendaVariavelView';
 import { CLOUD_ENABLED } from '../services/cloud';
 import { AvatarPortrait } from './AvatarPortrait';
+import { useToast } from './ui/Toast';
 
 export type InvestirSubTab =
   | 'hub'
@@ -129,6 +131,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
   onRefreshQuotes,
   onImportLiveTicker,
 }) => {
+  const toast = useToast();
   const online = useOnlineStatus();
   const [importingTicker, setImportingTicker] = useState(false);
   const [importError, setImportError] = useState('');
@@ -144,7 +147,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
   const [availableCash, setAvailableCash] = useState(1200);
   const [calcTarget, setCalcTarget] = useState<CalculatorId>('juros_compostos');
-  const [isPremium, setIsPremium] = useState(false);
+  const [submittingTicker, setSubmittingTicker] = useState<string | null>(null);
+  const [isSubmittingPtx, setIsSubmittingPtx] = useState(false);
 
   const [showNewAssetForm, setShowNewAssetForm] = useState(false);
   const [newAssetDraft, setNewAssetDraft] = useState({
@@ -409,49 +413,51 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
   return (
     <div className="w-full max-w-[1120px] mx-auto space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-[34px] font-bold tracking-tight text-texto leading-tight">
-            INVESTIR
-          </h1>
-          <p className="text-[13px] text-texto-secundario">
-            Construa seu patrimônio com estratégia, análise e o apoio do Nilo.
-          </p>
-        </div>
+      {effectiveSubTab === 'hub' && (
+        <header className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h1 className="text-[28px] sm:text-[34px] font-bold tracking-tight text-texto leading-tight">
+              Investir
+            </h1>
+            <p className="text-[13px] text-texto-secundario">
+              Construa seu patrimônio com estratégia, análise e o apoio do Nilo.
+            </p>
+          </div>
 
-        {onRefreshQuotes && (
-          <button
-            type="button"
-            disabled={!CLOUD_ENABLED || !online || quotesSyncing}
-            onClick={onRefreshQuotes}
-            className="nilo-botao min-h-[44px] px-4 py-1.5 rounded-full bg-superficie border border-divisor text-[12px] font-semibold text-petroleo inline-flex items-center gap-1.5 hover:border-acao/50 disabled:opacity-65 transition-colors"
-            title={
-              !online
-                ? 'Sem conexão — usando última cotação salva'
-                : !CLOUD_ENABLED
-                ? 'Cotações online: Disponível em breve'
-                : 'Atualizar cotações B3 com cache local'
-            }
-          >
-            <RefreshCw
-              size={16}
-              className={`text-acao shrink-0 ${quotesSyncing ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>
-              {!online
-                ? 'Sem conexão'
-                : !CLOUD_ENABLED
-                ? 'B3 · Local'
-                : quotesSyncing
-                ? 'Atualizando B3...'
-                : lastQuotesSyncAt
-                ? `B3 · ${lastQuotesSyncAt}`
-                : 'Atualizar B3'}
-            </span>
-          </button>
-        )}
-      </header>
+          {onRefreshQuotes && (
+            <button
+              type="button"
+              disabled={!CLOUD_ENABLED || !online || quotesSyncing}
+              onClick={onRefreshQuotes}
+              className="nilo-botao min-h-[44px] px-4 py-1.5 rounded-full bg-superficie border border-divisor text-[12px] font-semibold text-petroleo inline-flex items-center gap-1.5 hover:border-acao/50 disabled:opacity-65 transition-colors"
+              title={
+                !online
+                  ? 'Sem conexão — usando última cotação salva'
+                  : !CLOUD_ENABLED
+                  ? 'Cotações online: Disponível em breve'
+                  : 'Atualizar cotações B3 com cache local'
+              }
+            >
+              <RefreshCw
+                size={16}
+                className={`text-acao shrink-0 ${quotesSyncing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>
+                {!online
+                  ? 'Sem conexão'
+                  : !CLOUD_ENABLED
+                  ? 'B3 · Local'
+                  : quotesSyncing
+                  ? 'Atualizando B3...'
+                  : lastQuotesSyncAt
+                  ? `B3 · ${lastQuotesSyncAt}`
+                  : 'Atualizar B3'}
+              </span>
+            </button>
+          )}
+        </header>
+      )}
 
       {/* SegmentedTabs roláveis com altura 44px */}
       <div
@@ -786,6 +792,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   sectorNote:
                     'Verifique e atualize os dados periódicos conforme balanços oficiais da CVM/RI.',
                 });
+                toast.success('Ativo adicionado.', `${ticker} salvo na sua base local.`);
                 setShowNewAssetForm(false);
                 setNewAssetDraft({
                   ticker: '',
@@ -1035,7 +1042,21 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => onToggleFavorite(selectedAsset.ticker)}
+                  onClick={() => {
+                    const wasFav = state.favorites.includes(selectedAsset.ticker);
+                    onToggleFavorite(selectedAsset.ticker);
+                    if (wasFav) {
+                      toast.info('Removido dos favoritos.', selectedAsset.ticker, {
+                        actionLabel: 'Desfazer',
+                        onAction: () => {
+                          onToggleFavorite(selectedAsset.ticker);
+                          toast.success('Adicionado aos favoritos.', selectedAsset.ticker);
+                        },
+                      });
+                    } else {
+                      toast.success('Adicionado aos favoritos.', selectedAsset.ticker);
+                    }
+                  }}
                   className={`nilo-botao min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                     state.favorites.includes(selectedAsset.ticker)
                       ? 'bg-petroleo text-white'
@@ -1049,7 +1070,21 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onToggleRadar(selectedAsset.ticker)}
+                  onClick={() => {
+                    const wasInRadar = state.radar.includes(selectedAsset.ticker);
+                    onToggleRadar(selectedAsset.ticker);
+                    if (wasInRadar) {
+                      toast.info('Removido do Radar.', selectedAsset.ticker, {
+                        actionLabel: 'Desfazer',
+                        onAction: () => {
+                          onToggleRadar(selectedAsset.ticker);
+                          toast.success('Adicionado ao Radar.', selectedAsset.ticker);
+                        },
+                      });
+                    } else {
+                      toast.success('Adicionado ao Radar.', selectedAsset.ticker);
+                    }
+                  }}
                   className={`nilo-botao min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                     state.radar.includes(selectedAsset.ticker)
                       ? 'bg-petroleo text-white'
@@ -1063,7 +1098,14 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onTogglePaused(selectedAsset.ticker)}
+                  onClick={() => {
+                    const wasPaused = state.pausedTickers.includes(selectedAsset.ticker);
+                    onTogglePaused(selectedAsset.ticker);
+                    toast.info(
+                      wasPaused ? 'Aportes reativados.' : 'Aportes pausados.',
+                      selectedAsset.ticker
+                    );
+                  }}
                   className={`nilo-botao min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                     state.pausedTickers.includes(selectedAsset.ticker)
                       ? 'bg-dourado text-texto'
@@ -1570,6 +1612,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   updatedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
                 };
                 onUpdateAsset(updated);
+                toast.success('Ativo atualizado.', updated.ticker);
                 setFichaTab('valuation');
               }}
               className={`${cardSurface} space-y-4`}
@@ -1776,8 +1819,55 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     </p>
                   ))}
                 </div>
+
+                <div className="pt-2 border-t border-divisor flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-texto-secundario nilo-numero">
+                    Cotação atual: {formatBRL(c.asset.price, state.hideValues)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={submittingTicker === c.asset.ticker || c.asset.price <= 0}
+                    onClick={() => {
+                      if (submittingTicker) return;
+                      const qty =
+                        c.suggestedShares >= 1
+                          ? c.suggestedShares
+                          : availableCash > 0 && c.asset.price > 0
+                          ? Math.max(0.01, Number((availableCash / c.asset.price).toFixed(4)))
+                          : 1;
+                      setSubmittingTicker(c.asset.ticker);
+                      onAddPortfolioTx({
+                        ticker: c.asset.ticker,
+                        type: 'compra',
+                        quantity: qty,
+                        unitPrice: c.asset.price,
+                        costs: 0,
+                        date: new Date().toISOString().slice(0, 10),
+                      });
+                      toast.success(
+                        'Aporte registrado.',
+                        `${qty} un. de ${c.asset.ticker} a ${formatBRL(c.asset.price, state.hideValues)}`
+                      );
+                      setTimeout(() => setSubmittingTicker(null), 220);
+                    }}
+                    className="nilo-botao min-h-[44px] px-4 rounded-full bg-petroleo hover:bg-petroleo-medio text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    <span>Registrar aporte</span>
+                  </button>
+                </div>
               </div>
             ))}
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => toast.success('Simulação salva.', 'Motor de Aportes')}
+                className="nilo-botao min-h-[44px] px-5 rounded-full bg-superficie border border-divisor text-petroleo text-xs font-bold hover:bg-superficie-suave transition-colors"
+              >
+                Salvar simulação
+              </button>
+            </div>
 
             <div className="rounded-[16px] bg-superficie border border-divisor p-4 text-xs text-texto">
               <strong>Alternativa estratégica de caixa:</strong> Caso nenhum ativo esteja abaixo do seu preço de oportunidade ou sua reserva ainda esteja em construção, manter{' '}
@@ -1928,6 +2018,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                         Math.round(portfolio.totalMarketValue * 100) / 100,
                         Math.round(portfolio.totalInvested * 100) / 100
                       );
+                      toast.success('Fechamento registrado.', snapMonth.trim());
                     }}
                     className="nilo-botao min-h-[44px] px-4 rounded-xl bg-petroleo text-white text-xs font-bold"
                   >
@@ -1943,23 +2034,58 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const qty = Number(ptxForm.quantity);
+                  if (isSubmittingPtx) return;
+                  const qty = Number(ptxForm.quantity.replace(',', '.'));
                   const unitPrice = Number(
-                    ptxForm.unitPrice ||
+                    String(ptxForm.unitPrice).replace(',', '.') ||
                       state.assets.find((a) => a.ticker === ptxForm.ticker)?.price ||
                       0
                   );
-                  const costs = Math.max(0, Number(ptxForm.costs) || 0);
-                  if (qty <= 0 || unitPrice <= 0) return;
-                  onAddPortfolioTx({
+                  const costs = Math.max(0, Number(String(ptxForm.costs).replace(',', '.')) || 0);
+                  if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitPrice) || unitPrice <= 0) {
+                    toast.error('Dados inválidos.', 'Informe quantidade e preço unitário positivos.');
+                    return;
+                  }
+                  const candidateTx: PortfolioTransaction = {
+                    id: 'validate_tmp',
                     ticker: ptxForm.ticker,
                     type: ptxForm.type,
                     quantity: qty,
                     unitPrice,
                     costs,
                     date: ptxForm.date,
-                  });
-                  setPtxForm({ ...ptxForm, quantity: '10', unitPrice: '' });
+                  };
+                  if (ptxForm.type === 'venda') {
+                    const validation = validatePortfolioSellTransactions([
+                      ...state.portfolioTransactions,
+                      candidateTx,
+                    ]);
+                    if (!validation.valid) {
+                      toast.error(
+                        'Operação não concluída.',
+                        'A quantidade excede o saldo disponível do ativo.'
+                      );
+                      return;
+                    }
+                  }
+                  setIsSubmittingPtx(true);
+                  try {
+                    onAddPortfolioTx({
+                      ticker: ptxForm.ticker,
+                      type: ptxForm.type,
+                      quantity: qty,
+                      unitPrice,
+                      costs,
+                      date: ptxForm.date,
+                    });
+                    toast.success(
+                      ptxForm.type === 'compra' ? 'Compra registrada.' : 'Venda registrada.',
+                      `${qty} un. de ${ptxForm.ticker}`
+                    );
+                    setPtxForm({ ...ptxForm, quantity: '10', unitPrice: '' });
+                  } finally {
+                    setTimeout(() => setIsSubmittingPtx(false), 180);
+                  }
                 }}
                 className={`${cardSurface} space-y-3 h-fit`}
               >
@@ -1990,7 +2116,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   </select>
                   <input
                     type="number"
-                    min={1}
+                    step="any"
+                    min="0.0001"
                     placeholder="Quantidade"
                     value={ptxForm.quantity}
                     onChange={(e) => setPtxForm({ ...ptxForm, quantity: e.target.value })}
@@ -2025,7 +2152,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 />
                 <button
                   type="submit"
-                  className="nilo-botao w-full min-h-[44px] rounded-xl bg-petroleo text-white text-xs font-bold"
+                  disabled={isSubmittingPtx}
+                  className="nilo-botao w-full min-h-[44px] rounded-xl bg-petroleo text-white text-xs font-bold disabled:opacity-60"
                 >
                   Lançar operação
                 </button>
@@ -2096,13 +2224,17 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 onSubmit={(e) => {
                   e.preventDefault();
                   const amt = Number(divForm.amount);
-                  if (amt <= 0) return;
+                  if (amt <= 0) {
+                    toast.error('Valor inválido.', 'Informe um valor positivo de provento.');
+                    return;
+                  }
                   onAddDividend({
                     ticker: divForm.ticker,
                     amount: amt,
                     date: divForm.date,
                     kind: divForm.kind,
                   });
+                  toast.success('Provento registrado.', `${divForm.ticker} · ${formatBRL(amt, state.hideValues)}`);
                   setDivForm({ ...divForm, amount: '' });
                 }}
                 className={`${cardSurface} space-y-3 h-fit`}
@@ -2386,8 +2518,6 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
         <RendaVariavelView
           state={state}
           onSelectTicker={openAssetSheet}
-          isPremium={isPremium}
-          onTogglePremium={() => setIsPremium(!isPremium)}
         />
       )}
     </div>

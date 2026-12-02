@@ -1,11 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { FEATURES } from './config/features';
-import { INITIAL_STATE } from './data/initialState';
+import { DEFAULT_WIDGETS, INITIAL_STATE } from './data/initialState';
 import {
   AcademyLesson,
   Asset,
   BudgetConfig,
+  DashboardWidgetConfig,
   DividendRecord,
   EquippedAvatar,
   FinancialGoal,
@@ -19,7 +20,7 @@ import {
   Transaction,
   ValuationSettings,
 } from './types/nilo';
-import { computePortfolioSummary, getLevelInfo } from './utils/finance';
+import { computePortfolioSummary, getLevelInfo, validateBackupState } from './utils/finance';
 import {
   AuthSession,
   CachedQuoteEntry,
@@ -43,17 +44,39 @@ import {
   syncCloudState,
   toggleCommunityLike,
 } from './services/cloud';
-import { FinancasSubTab, FinancasView } from './components/FinancasView';
-import { AcademiaSubTab, AcademiaView } from './components/AcademiaView';
+import type { FinancasSubTab } from './components/FinancasView';
+import type { AcademiaSubTab } from './components/AcademiaView';
 import { BottomTabBar, DesktopTickerTape, TopHeader } from './components/HeaderAndNav';
 import { HomeDashboard } from './components/HomeDashboard';
-import { InvestirSubTab, InvestirView } from './components/InvestirView';
-import { MenuSubView, MenuView } from './components/MenuView';
-import { NotificationsDrawer } from './components/NotificationsAndAssistant';
-import { AuthScreen } from './components/AuthScreen';
+import type { InvestirSubTab } from './components/InvestirView';
+import type { MenuSubView } from './components/MenuView';
 import { OfflineBanner } from './components/PWAInstallButton';
-import { PublicPages } from './components/PublicPages';
+import { ToastProvider, useToast } from './components/ui/Toast';
 import { initGlobalErrorLogging } from './services/logger';
+
+const FinancasView = React.lazy(() =>
+  import('./components/FinancasView').then((m) => ({ default: m.FinancasView }))
+);
+const InvestirView = React.lazy(() =>
+  import('./components/InvestirView').then((m) => ({ default: m.InvestirView }))
+);
+const AcademiaView = React.lazy(() =>
+  import('./components/AcademiaView').then((m) => ({ default: m.AcademiaView }))
+);
+const MenuView = React.lazy(() =>
+  import('./components/MenuView').then((m) => ({ default: m.MenuView }))
+);
+const NotificationsDrawer = React.lazy(() =>
+  import('./components/NotificationsAndAssistant').then((m) => ({
+    default: m.NotificationsDrawer,
+  }))
+);
+const AuthScreen = React.lazy(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
+);
+const PublicPages = React.lazy(() =>
+  import('./components/PublicPages').then((m) => ({ default: m.PublicPages }))
+);
 
 function applyQuotesMapToState(
   base: NiloAppState,
@@ -81,7 +104,8 @@ function applyQuotesMapToState(
   };
 }
 
-export default function App() {
+function NiloAppShell() {
+  const toast = useToast();
   const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadAuthSession());
   const activeUid = authSession?.uid ?? GUEST_UID;
 
@@ -108,14 +132,36 @@ export default function App() {
   );
   const stateRef = useRef(state);
   stateRef.current = state;
+  const activeUidRef = useRef(activeUid);
+  activeUidRef.current = activeUid;
 
   useEffect(() => {
     initGlobalErrorLogging();
   }, []);
 
   useEffect(() => {
-    saveUserState(activeUid, state);
+    const timer = window.setTimeout(() => {
+      saveUserState(activeUid, state);
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [activeUid, state]);
+
+  useEffect(() => {
+    const flushNow = () => {
+      saveUserState(activeUidRef.current, stateRef.current);
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      }
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   useEffect(() => {
     if (!CLOUD_ENABLED) return;
@@ -380,6 +426,41 @@ export default function App() {
       ...prev,
       transactions: prev.transactions.filter((item) => item.id !== id),
     }));
+  };
+
+  const handleRestoreTransaction = (tx: Transaction) => {
+    setState((prev) =>
+      prev.transactions.some((item) => item.id === tx.id)
+        ? prev
+        : {
+            ...prev,
+            transactions: [tx, ...prev.transactions],
+          }
+    );
+  };
+
+  const handleUpdateWidgets = (widgets: DashboardWidgetConfig[]) => {
+    setState((prev) => ({ ...prev, widgets }));
+  };
+
+  const handleResetWidgets = () => {
+    setState((prev) => ({ ...prev, widgets: DEFAULT_WIDGETS }));
+  };
+
+  const handleToggleFavoriteLesson = (lessonId: string) => {
+    setState((prev) => {
+      const current = prev.gamification.favoriteLessons ?? [];
+      const exists = current.includes(lessonId);
+      return {
+        ...prev,
+        gamification: {
+          ...prev.gamification,
+          favoriteLessons: exists
+            ? current.filter((id) => id !== lessonId)
+            : [...current, lessonId],
+        },
+      };
+    });
   };
 
   const handleUpdateBudget = (budget: BudgetConfig) => {
@@ -664,15 +745,22 @@ export default function App() {
     a.download = `nilo-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    toast.success('Backup JSON exportado.');
   };
 
   const handleImportBackup = (jsonStr: string): { ok: boolean; message: string } => {
     try {
-      const parsed = JSON.parse(jsonStr) as Partial<NiloAppState>;
-      if (!parsed || typeof parsed !== 'object' || !parsed.profile || !Array.isArray(parsed.assets)) {
-        return { ok: false, message: 'Arquivo JSON inválido ou incompatível com o formato do Nilo.' };
+      const parsed: unknown = JSON.parse(jsonStr);
+      const validation = validateBackupState(parsed);
+      if (!validation.valid || !validation.state) {
+        return {
+          ok: false,
+          message:
+            validation.error ??
+            'Arquivo JSON inválido ou incompatível com o formato do Nilo.',
+        };
       }
-      setState({ ...hydrateNiloState(parsed), theme: 'light' });
+      setState({ ...hydrateNiloState(validation.state), theme: 'light' });
       return { ok: true, message: 'Backup restaurado com sucesso!' };
     } catch {
       return { ok: false, message: 'Erro ao ler o arquivo JSON selecionado.' };
@@ -691,13 +779,15 @@ export default function App() {
 
   if (['/privacidade', '/termos', '/excluir-conta'].includes(currentPath)) {
     return (
-      <PublicPages
-        path={currentPath}
-        onBack={() => {
-          window.history.pushState({}, '', '/');
-          setCurrentPath('/');
-        }}
-      />
+      <Suspense fallback={<div className="p-6 text-center text-xs text-texto-secundario">Carregando...</div>}>
+        <PublicPages
+          path={currentPath}
+          onBack={() => {
+            window.history.pushState({}, '', '/');
+            setCurrentPath('/');
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -728,14 +818,16 @@ export default function App() {
         onOpenAuth={() => setAuthModalOpen(true)}
       />
 
-      <DesktopTickerTape
-        assets={state.assets}
-        hideValues={state.hideValues}
-        onSelectAsset={(ticker) => {
-          setSelectedTicker(ticker);
-          navigateToTab('investir', 'ficha');
-        }}
-      />
+      <div className="hidden md:block">
+        <DesktopTickerTape
+          assets={state.assets}
+          hideValues={state.hideValues}
+          onSelectAsset={(ticker) => {
+            setSelectedTicker(ticker);
+            navigateToTab('investir', 'ficha');
+          }}
+        />
+      </div>
 
       <div className="flex-1 flex w-full">
         <main className="nilo-container flex-1 min-w-0 py-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] md:py-6 md:pb-12">
@@ -776,242 +868,268 @@ export default function App() {
                 setState((prev) => ({ ...prev, hideValues: !prev.hideValues }))
               }
               onNavigateTab={navigateToTab}
+              onUpdateWidgets={handleUpdateWidgets}
+              onResetWidgets={handleResetWidgets}
             />
           )}
 
-          {activeTab === 'financas' && (
-            <FinancasView
-              state={state}
-              subTab={financasSubTab}
-              onChangeSubTab={setFinancasSubTab}
-              onSavePayslip={handleSavePayslip}
-              onAddTransaction={handleAddTransaction}
-              onUpdateTransaction={handleUpdateTransaction}
-              onDeleteTransaction={handleDeleteTransaction}
-              onUpdateBudget={handleUpdateBudget}
-              onAddGoal={handleAddGoal}
-              onUpdateGoal={handleUpdateGoal}
-              onDeleteGoal={handleDeleteGoal}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="p-6 text-center text-xs text-texto-secundario">
+                Carregando...
+              </div>
+            }
+          >
+            {activeTab === 'financas' && (
+              <FinancasView
+                state={state}
+                subTab={financasSubTab}
+                onChangeSubTab={setFinancasSubTab}
+                onSavePayslip={handleSavePayslip}
+                onAddTransaction={handleAddTransaction}
+                onUpdateTransaction={handleUpdateTransaction}
+                onDeleteTransaction={handleDeleteTransaction}
+                onRestoreTransaction={handleRestoreTransaction}
+                onUpdateBudget={handleUpdateBudget}
+                onAddGoal={handleAddGoal}
+                onUpdateGoal={handleUpdateGoal}
+                onDeleteGoal={handleDeleteGoal}
+              />
+            )}
 
-          {activeTab === 'investir' && (
-            <InvestirView
-              state={state}
-              subTab={investirSubTab}
-              selectedTicker={selectedTicker}
-              onChangeSubTab={setInvestirSubTab}
-              onSelectTicker={setSelectedTicker}
-              onToggleFavorite={(t) => toggleTickerInList('favorites', t)}
-              onToggleRadar={(t) => toggleTickerInList('radar', t)}
-              onTogglePaused={(t) => toggleTickerInList('pausedTickers', t)}
-              onUpdateAsset={handleUpdateAsset}
-              onAddAsset={handleAddAsset}
-              onAddPortfolioTx={handleAddPortfolioTx}
-              onAddDividend={handleAddDividend}
-              onAddSnapshot={handleAddSnapshot}
-              onUpdateValuationSettings={(s: ValuationSettings) =>
-                setState((prev) => ({ ...prev, valuationSettings: s }))
-              }
-              onUpdateWeights={(w: PrioritizationWeights) =>
-                setState((prev) => ({ ...prev, prioritizationWeights: w }))
-              }
-              quotesSyncing={quotesSyncing}
-              lastQuotesSyncAt={lastQuotesSyncAt}
-              onRefreshQuotes={() => void refreshMarketQuotes()}
-              onImportLiveTicker={importLiveTicker}
-            />
-          )}
-
-          {activeTab === 'academia' && (
-            <AcademiaView
-              state={state}
-              subTab={academiaSubTab}
-              onChangeSubTab={setAcademiaSubTab}
-              onAddPost={handleAddPost}
-              isAuthenticated={Boolean(authSession)}
-              onToggleLikePost={(postId) => {
-                if (FEATURES.community && CLOUD_ENABLED && authSession && postId.startsWith('db_')) {
-                  void toggleCommunityLike();
+            {activeTab === 'investir' && (
+              <InvestirView
+                state={state}
+                subTab={investirSubTab}
+                selectedTicker={selectedTicker}
+                onChangeSubTab={setInvestirSubTab}
+                onSelectTicker={setSelectedTicker}
+                onToggleFavorite={(t) => toggleTickerInList('favorites', t)}
+                onToggleRadar={(t) => toggleTickerInList('radar', t)}
+                onTogglePaused={(t) => toggleTickerInList('pausedTickers', t)}
+                onUpdateAsset={handleUpdateAsset}
+                onAddAsset={handleAddAsset}
+                onAddPortfolioTx={handleAddPortfolioTx}
+                onAddDividend={handleAddDividend}
+                onAddSnapshot={handleAddSnapshot}
+                onUpdateValuationSettings={(s: ValuationSettings) =>
+                  setState((prev) => ({ ...prev, valuationSettings: s }))
                 }
-                setState((prev) => ({
-                  ...prev,
-                  posts: prev.posts.map((p) =>
-                    p.id === postId
-                      ? {
-                          ...p,
-                          likedByMe: !p.likedByMe,
-                          likes: p.likedByMe ? Math.max(0, p.likes - 1) : p.likes + 1,
-                        }
-                      : p
-                  ),
-                }));
-              }}
-              onAddComment={(postId, text) =>
-                setState((prev) => ({
-                  ...prev,
-                  posts: prev.posts.map((p) =>
-                    p.id === postId
-                      ? {
-                          ...p,
-                          comments: [
-                            ...p.comments,
-                            {
-                              id: `c_${Date.now()}`,
-                              author: prev.profile.name,
-                              text,
-                              createdAt: 'Agora',
-                              isLocal: true,
-                            },
-                          ],
-                        }
-                      : p
-                  ),
-                }))
-              }
-              onReportPost={(postId) =>
-                setState((prev) => ({
-                  ...prev,
-                  posts: prev.posts.map((p) =>
-                    p.id === postId ? { ...p, reported: true } : p
-                  ),
-                }))
-              }
-              onBlockAuthor={(authorName) =>
-                setState((prev) => ({
-                  ...prev,
-                  blockedAuthors: prev.blockedAuthors.includes(authorName)
-                    ? prev.blockedAuthors
-                    : [...prev.blockedAuthors, authorName],
-                }))
-              }
-              onCompleteLessonQuiz={handleCompleteLessonQuiz}
-              onCompleteChallenge={handleCompleteChallenge}
-              onNavigateTab={navigateToTab}
-            />
-          )}
+                onUpdateWeights={(w: PrioritizationWeights) =>
+                  setState((prev) => ({ ...prev, prioritizationWeights: w }))
+                }
+                quotesSyncing={quotesSyncing}
+                lastQuotesSyncAt={lastQuotesSyncAt}
+                onRefreshQuotes={() => void refreshMarketQuotes()}
+                onImportLiveTicker={importLiveTicker}
+              />
+            )}
 
-          {activeTab === 'menu' && (
-            <MenuView
-              state={state}
-              subView={menuSubView}
-              onChangeSubView={setMenuSubView}
-              onNavigateTab={navigateToTab}
-              onOpenNotifications={() => setNotificationsOpen(true)}
-              onToggleHideValues={() =>
-                setState((prev) => ({ ...prev, hideValues: !prev.hideValues }))
-              }
-              onBuyStoreItem={handleBuyStoreItem}
-              onEquipItem={handleEquipItem}
-              onUpdateAvatarSettings={(patch) =>
-                setState((prev) => ({
-                  ...prev,
-                  avatar: { ...prev.avatar, ...patch },
-                }))
-              }
-              onUpdateProfile={(profile) => setState((prev) => ({ ...prev, profile }))}
-              onAddOtherAsset={(item: Omit<OtherAssetItem, 'id'>) =>
-                setState((prev) => ({
-                  ...prev,
-                  otherAssets: [
-                    ...prev.otherAssets,
-                    { ...item, id: `oa_${Date.now()}` },
-                  ],
-                }))
-              }
-              onDeleteOtherAsset={(id) =>
-                setState((prev) => ({
-                  ...prev,
-                  otherAssets: prev.otherAssets.filter((o) => o.id !== id),
-                }))
-              }
-              onExportBackup={handleExportBackup}
-              onImportBackup={handleImportBackup}
-              onResetAllData={() => {
-                clearUserState(activeUid);
-                setState(INITIAL_STATE);
-              }}
-              authUser={
-                authSession
-                  ? {
-                      uid: authSession.uid,
-                      email: authSession.email,
-                      displayName: authSession.name || state.profile.name,
-                    }
-                  : null
-              }
-              authError={authError}
-              onOpenAuth={() => setAuthModalOpen(true)}
-              onSignOutLocal={handleSignOutLocal}
-            />
-          )}
+            {activeTab === 'academia' && (
+              <AcademiaView
+                state={state}
+                subTab={academiaSubTab}
+                onChangeSubTab={setAcademiaSubTab}
+                onAddPost={handleAddPost}
+                isAuthenticated={Boolean(authSession)}
+                onToggleLikePost={(postId) => {
+                  if (FEATURES.community && CLOUD_ENABLED && authSession && postId.startsWith('db_')) {
+                    void toggleCommunityLike();
+                  }
+                  setState((prev) => ({
+                    ...prev,
+                    posts: prev.posts.map((p) =>
+                      p.id === postId
+                        ? {
+                            ...p,
+                            likedByMe: !p.likedByMe,
+                            likes: p.likedByMe ? Math.max(0, p.likes - 1) : p.likes + 1,
+                          }
+                        : p
+                    ),
+                  }));
+                }}
+                onAddComment={(postId, text) =>
+                  setState((prev) => ({
+                    ...prev,
+                    posts: prev.posts.map((p) =>
+                      p.id === postId
+                        ? {
+                            ...p,
+                            comments: [
+                              ...p.comments,
+                              {
+                                id: `c_${Date.now()}`,
+                                author: prev.profile.name,
+                                text,
+                                createdAt: 'Agora',
+                                isLocal: true,
+                              },
+                            ],
+                          }
+                        : p
+                    ),
+                  }))
+                }
+                onReportPost={(postId) =>
+                  setState((prev) => ({
+                    ...prev,
+                    posts: prev.posts.map((p) =>
+                      p.id === postId ? { ...p, reported: true } : p
+                    ),
+                  }))
+                }
+                onBlockAuthor={(authorName) =>
+                  setState((prev) => ({
+                    ...prev,
+                    blockedAuthors: prev.blockedAuthors.includes(authorName)
+                      ? prev.blockedAuthors
+                      : [...prev.blockedAuthors, authorName],
+                  }))
+                }
+                onCompleteLessonQuiz={handleCompleteLessonQuiz}
+                onToggleFavoriteLesson={handleToggleFavoriteLesson}
+                onCompleteChallenge={handleCompleteChallenge}
+                onNavigateTab={navigateToTab}
+              />
+            )}
+
+            {activeTab === 'menu' && (
+              <MenuView
+                state={state}
+                subView={menuSubView}
+                onChangeSubView={setMenuSubView}
+                onNavigateTab={navigateToTab}
+                onOpenNotifications={() => setNotificationsOpen(true)}
+                onToggleHideValues={() =>
+                  setState((prev) => ({ ...prev, hideValues: !prev.hideValues }))
+                }
+                onBuyStoreItem={handleBuyStoreItem}
+                onEquipItem={handleEquipItem}
+                onUpdateAvatarSettings={(patch) =>
+                  setState((prev) => ({
+                    ...prev,
+                    avatar: { ...prev.avatar, ...patch },
+                  }))
+                }
+                onUpdateProfile={(profile) => setState((prev) => ({ ...prev, profile }))}
+                onAddOtherAsset={(item: Omit<OtherAssetItem, 'id'>) =>
+                  setState((prev) => ({
+                    ...prev,
+                    otherAssets: [
+                      ...prev.otherAssets,
+                      { ...item, id: `oa_${Date.now()}` },
+                    ],
+                  }))
+                }
+                onDeleteOtherAsset={(id) =>
+                  setState((prev) => ({
+                    ...prev,
+                    otherAssets: prev.otherAssets.filter((o) => o.id !== id),
+                  }))
+                }
+                onExportBackup={handleExportBackup}
+                onImportBackup={handleImportBackup}
+                onResetAllData={() => {
+                  clearUserState(activeUid);
+                  setState(INITIAL_STATE);
+                }}
+                authUser={
+                  authSession
+                    ? {
+                        uid: authSession.uid,
+                        email: authSession.email,
+                        displayName: authSession.name || state.profile.name,
+                      }
+                    : null
+                }
+                authError={authError}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onSignOutLocal={handleSignOutLocal}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
       <BottomTabBar activeTab={activeTab} onSelectTab={(t) => navigateToTab(t)} />
 
-      <NotificationsDrawer
-        open={notificationsOpen}
-        onClose={() => setNotificationsOpen(false)}
-        state={state}
-        onMarkRead={(id) =>
-          setState((prev) => ({
-            ...prev,
-            notifications: prev.notifications.map((n) =>
-              n.id === id ? { ...n, read: true } : n
-            ),
-          }))
-        }
-        onMarkAllRead={() =>
-          setState((prev) => ({
-            ...prev,
-            notifications: prev.notifications.map((n) => ({ ...n, read: true })),
-          }))
-        }
-        onDelete={(id) =>
-          setState((prev) => ({
-            ...prev,
-            notifications: prev.notifications.filter((n) => n.id !== id),
-          }))
-        }
-        onUpdatePrefs={(notificationPrefs) =>
-          setState((prev) => ({ ...prev, notificationPrefs }))
-        }
-      />
+      <Suspense fallback={null}>
+        {notificationsOpen && (
+          <NotificationsDrawer
+            open={notificationsOpen}
+            onClose={() => setNotificationsOpen(false)}
+            state={state}
+            onMarkRead={(id) =>
+              setState((prev) => ({
+                ...prev,
+                notifications: prev.notifications.map((n) =>
+                  n.id === id ? { ...n, read: true } : n
+                ),
+              }))
+            }
+            onMarkAllRead={() =>
+              setState((prev) => ({
+                ...prev,
+                notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+              }))
+            }
+            onDelete={(id) =>
+              setState((prev) => ({
+                ...prev,
+                notifications: prev.notifications.filter((n) => n.id !== id),
+              }))
+            }
+            onUpdatePrefs={(notificationPrefs) =>
+              setState((prev) => ({ ...prev, notificationPrefs }))
+            }
+          />
+        )}
 
-      <AuthScreen
-        open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        authUser={
-          authSession
-            ? {
-                uid: authSession.uid,
-                email: authSession.email,
-                displayName: authSession.name || state.profile.name,
-              }
-            : null
-        }
-        authError={authError}
-        lgpdAccepted={state.profile.lgpdConsentAccepted}
-        defaultName={state.profile.name}
-        defaultEmail={state.profile.email}
-        onAcceptLgpd={(accepted) =>
-          setState((prev) => ({
-            ...prev,
-            profile: {
-              ...prev.profile,
-              lgpdConsentAccepted: accepted,
-              lgpdConsentDate: accepted
-                ? new Date().toISOString().slice(0, 10)
-                : prev.profile.lgpdConsentDate,
-            },
-          }))
-        }
-        onSaveLocalProfile={handleSaveLocalProfile}
-        onSignOutLocal={handleSignOutLocal}
-        onExportBackup={handleExportBackup}
-        onDeleteAllAccountData={handleDeleteAllAccountData}
-      />
+        {authModalOpen && (
+          <AuthScreen
+            open={authModalOpen}
+            onClose={() => setAuthModalOpen(false)}
+            authUser={
+              authSession
+                ? {
+                    uid: authSession.uid,
+                    email: authSession.email,
+                    displayName: authSession.name || state.profile.name,
+                  }
+                : null
+            }
+            authError={authError}
+            lgpdAccepted={state.profile.lgpdConsentAccepted}
+            defaultName={state.profile.name}
+            defaultEmail={state.profile.email}
+            onAcceptLgpd={(accepted) =>
+              setState((prev) => ({
+                ...prev,
+                profile: {
+                  ...prev.profile,
+                  lgpdConsentAccepted: accepted,
+                  lgpdConsentDate: accepted
+                    ? new Date().toISOString().slice(0, 10)
+                    : prev.profile.lgpdConsentDate,
+                },
+              }))
+            }
+            onSaveLocalProfile={handleSaveLocalProfile}
+            onSignOutLocal={handleSignOutLocal}
+            onExportBackup={handleExportBackup}
+            onDeleteAllAccountData={handleDeleteAllAccountData}
+          />
+        )}
+      </Suspense>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <NiloAppShell />
+    </ToastProvider>
   );
 }

@@ -45,7 +45,7 @@ class ErrorBoundary extends React.Component<
             alignItems: 'center',
             justifyContent: 'center',
             padding: '24px',
-            fontFamily: "'Poppins', -apple-system, BlinkMacSystemFont, sans-serif",
+            fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
           }}
         >
           <div

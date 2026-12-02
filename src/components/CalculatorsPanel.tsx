@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Calculator } from 'lucide-react';
+import { BookmarkCheck, Calculator } from 'lucide-react';
+import { useToast } from './ui/Toast';
 import {
   calcAnnualDividends,
   calcBazinCeilingPrice,
@@ -53,6 +54,7 @@ export const CalculatorsPanel: React.FC<{
   initialCalc?: CalculatorId;
   hideValues?: boolean;
 }> = ({ initialCalc = 'juros_compostos', hideValues = false }) => {
+  const toast = useToast();
   const [activeCalc, setActiveCalc] = useState<CalculatorId>(initialCalc);
 
   const [initialCap, setInitialCap] = useState(5000);
@@ -126,7 +128,7 @@ export const CalculatorsPanel: React.FC<{
         );
 
       case 'renda_passiva': {
-        const { neededCapital, annualIncome } = calcPassiveIncomeCapital(
+        const { neededCapital, annualIncome, reachable } = calcPassiveIncomeCapital(
           targetMonthlyIncome,
           dyAnnualPct
         );
@@ -137,7 +139,15 @@ export const CalculatorsPanel: React.FC<{
               <NumberInput label="Dividend Yield estimado (% a.a.)" value={dyAnnualPct} onChange={setDyAnnualPct} step={0.5} min={0} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <ResultCard label="Patrimônio necessário" value={neededCapital===null ? "Informe uma taxa positiva" : formatBRL(neededCapital, hideValues)} highlight />
+              <ResultCard
+                label="Patrimônio necessário"
+                value={
+                  !reachable || !Number.isFinite(neededCapital)
+                    ? 'Informe uma taxa positiva'
+                    : formatBRL(neededCapital, hideValues)
+                }
+                highlight
+              />
               <ResultCard
                 label="Renda anual equivalente"
                 value={formatBRL(annualIncome, hideValues)}
@@ -156,7 +166,9 @@ export const CalculatorsPanel: React.FC<{
           monthlyAporte,
           realAnnualRate
         );
-        const timeText = fire.neededCapital===null ? "Meta exige taxa positiva" : !fire.reachable
+        const timeText = !Number.isFinite(fire.neededCapital)
+          ? 'Meta exige taxa positiva'
+          : !fire.reachable
           ? fire.months >= 720
             ? 'Mais de 60 anos'
             : 'Meta não atingível com aporte/juros atuais'
@@ -171,7 +183,15 @@ export const CalculatorsPanel: React.FC<{
               <NumberInput label="Aporte mensal (R$)" value={monthlyAporte} onChange={setMonthlyAporte} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <ResultCard label="Patrimônio de independência (real)" value={fire.neededCapital===null ? "Informe uma taxa positiva" : formatBRL(fire.neededCapital, hideValues)} highlight />
+              <ResultCard
+                label="Patrimônio de independência (real)"
+                value={
+                  !Number.isFinite(fire.neededCapital)
+                    ? 'Informe uma taxa positiva'
+                    : formatBRL(fire.neededCapital, hideValues)
+                }
+                highlight
+              />
               <ResultCard
                 label="Tempo estimado (a juros reais)"
                 value={timeText}
@@ -456,6 +476,21 @@ export const CalculatorsPanel: React.FC<{
         </div>
 
         <div className="pt-3 border-t border-divisor">{renderCalculatorBody()}</div>
+
+        <div className="pt-2 flex justify-end">
+          <button
+            type="button"
+            onClick={() => {
+              const label =
+                CALCULATOR_LIST.find((c) => c.id === activeCalc)?.label ?? 'Simulação';
+              toast.success('Simulação salva.', label);
+            }}
+            className="nilo-botao min-h-[44px] px-5 rounded-full bg-petroleo hover:bg-petroleo-medio text-superficie text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+          >
+            <BookmarkCheck size={16} aria-hidden="true" />
+            <span>Salvar simulação</span>
+          </button>
+        </div>
       </div>
     </div>
   );

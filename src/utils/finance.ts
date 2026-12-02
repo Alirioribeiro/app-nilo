@@ -1053,6 +1053,10 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
   };
 }
 
+export function validatePortfolioTransactions(transactions: PortfolioTransaction[]): boolean {
+  return validatePortfolioSellTransactions(transactions).valid;
+}
+
 export function validatePortfolioSellTransactions(transactions: PortfolioTransaction[]): {
   valid: boolean;
   error?: string;
@@ -1230,5 +1234,44 @@ export function calcTargetPriceForTargetYield(
   if (tY <= 0 || div <= 0) return null;
   return div / (tY / 100);
 }
+
+/**
+ * ALT-415: Calcula a data da ocorrência mensal preservando o dia-âncora original.
+ * Se o mês não possuir o dia-âncora (ex.: dia 31 em fevereiro), ajusta para o último dia
+ * do mês (28 ou 29 em bissexto) e restaura o dia 31 nos meses que o possuem (ex.: março).
+ */
+export function getRecurrenceOccurrenceDate(
+  anchorDay: number,
+  year: number,
+  monthIndex0: number
+): string {
+  const cleanYear = Math.trunc(safeNonNeg(year, new Date().getFullYear()));
+  const cleanMonth0 = Math.min(11, Math.max(0, Math.trunc(safeNonNeg(monthIndex0, 0))));
+  const cleanAnchor = Math.min(31, Math.max(1, Math.trunc(safeNonNeg(anchorDay, 1))));
+  const daysInMonth = new Date(cleanYear, cleanMonth0 + 1, 0).getDate();
+  const clampedDay = Math.min(cleanAnchor, daysInMonth);
+  const mm = String(cleanMonth0 + 1).padStart(2, '0');
+  const dd = String(clampedDay).padStart(2, '0');
+  return `${cleanYear}-${mm}-${dd}`;
+}
+
+/**
+ * ALT-415: Divide um valor total em reais por N parcelas usando inteiros em centavos,
+ * distribuindo os centavos restantes (+R$ 0,01) nas primeiras parcelas para que a soma
+ * seja exatamente igual ao total informado.
+ */
+export function splitInstallmentsExactCents(totalReais: number, count: number): number[] {
+  const n = Math.max(1, Math.trunc(safeNonNeg(count, 1)));
+  const totalCents = Math.round(safeNonNeg(totalReais, 0) * 100);
+  const baseCents = Math.floor(totalCents / n);
+  const remainder = totalCents % n;
+  const result: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const cents = baseCents + (i < remainder ? 1 : 0);
+    result.push(cents / 100);
+  }
+  return result;
+}
+
 
 

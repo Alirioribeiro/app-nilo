@@ -42,6 +42,8 @@ import {
 import { computeMonthlyCashflow, formatBRL, formatNumber } from '../utils/finance';
 import { AllocationDonut } from './Charts';
 import { AvatarPortrait } from './AvatarPortrait';
+import { useToast } from './ui/Toast';
+import { Dialog } from './ui/Dialog';
 
 export type FinancasSubTab = 'visao' | 'holerite' | 'lancamentos' | 'orcamento' | 'metas';
 
@@ -60,7 +62,7 @@ const CATEGORIES: ExpenseCategory[] = [
 const CONSUMPTION_COLORS = [
   '#03454F',
   '#007E89',
-  '#00B8BD',
+  '#2A9D8F',
   '#1F8A70',
   '#C9A24A',
   '#B84A4A',
@@ -136,6 +138,7 @@ interface FinancasViewProps {
   onAddTransaction: (tx: Omit<Transaction, 'id'>) => void;
   onUpdateTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (id: string) => void;
+  onRestoreTransaction?: (tx: Transaction) => void;
   onUpdateBudget: (b: BudgetConfig) => void;
   onAddGoal: (g: Omit<FinancialGoal, 'id'>) => void;
   onUpdateGoal: (g: FinancialGoal) => void;
@@ -150,23 +153,27 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
   onAddTransaction,
   onUpdateTransaction,
   onDeleteTransaction,
+  onRestoreTransaction,
   onUpdateBudget,
   onAddGoal,
   onUpdateGoal,
   onDeleteGoal,
 }) => {
+  const toast = useToast();
   const currentMonth = new Date().toISOString().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(state.payslip.referenceMonth || currentMonth);
   const cashflow = computeMonthlyCashflow(state, selectedMonth);
 
   const [payslipDraft, setPayslipDraft] = useState<PayslipData>(state.payslip);
-  const [payslipSavedMsg, setPayslipSavedMsg] = useState('');
 
   useEffect(() => {
     setPayslipDraft(state.payslip);
   }, [state.payslip]);
 
   const [editingTxId, setEditingTxId] = useState<string | null>(null);
+  const [isSubmittingTx, setIsSubmittingTx] = useState(false);
+  const [txToDelete, setTxToDelete] = useState<Transaction | null>(null);
+  const [goalToDelete, setGoalToDelete] = useState<FinancialGoal | null>(null);
   const [txFilter, setTxFilter] = useState<'todos' | 'pendentes' | 'assinaturas' | 'recorrentes'>('todos');
   const [consumptionMode, setConsumptionMode] = useState<'despesa' | 'receita' | 'aporte'>('despesa');
   const [expenseKindFilter, setExpenseKindFilter] = useState<'todas' | 'fixas' | 'variaveis'>('todas');
@@ -256,47 +263,58 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
 
   const handleTxSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingTx) return;
     const num = Math.max(0, Number(txForm.amount.replace(',', '.')));
-    if (!txForm.title.trim() || !Number.isFinite(num) || num <= 0) return;
-
-    if (editingTxId) {
-      onUpdateTransaction({
-        id: editingTxId,
-        title: txForm.title.trim(),
-        amount: num,
-        type: txForm.type,
-        category: txForm.category,
-        date: txForm.date,
-        dueDate: txForm.dueDate || txForm.date,
-        paid: txForm.paid,
-        recurring: txForm.recurring,
-        isSubscription: txForm.isSubscription,
-      });
-      setEditingTxId(null);
-    } else {
-      onAddTransaction({
-        title: txForm.title.trim(),
-        amount: num,
-        type: txForm.type,
-        category: txForm.category,
-        date: txForm.date,
-        dueDate: txForm.dueDate || txForm.date,
-        paid: txForm.paid,
-        recurring: txForm.recurring,
-        isSubscription: txForm.isSubscription,
-      });
+    if (!txForm.title.trim() || !Number.isFinite(num) || num <= 0) {
+      toast.error('Dados inválidos.', 'Informe descrição e valor maior que zero.');
+      return;
     }
-    setTxForm({
-      title: '',
-      amount: '',
-      type: 'despesa',
-      category: 'Moradia',
-      date: `${selectedMonth}-15`,
-      dueDate: `${selectedMonth}-20`,
-      paid: false,
-      recurring: false,
-      isSubscription: false,
-    });
+
+    setIsSubmittingTx(true);
+    try {
+      if (editingTxId) {
+        onUpdateTransaction({
+          id: editingTxId,
+          title: txForm.title.trim(),
+          amount: num,
+          type: txForm.type,
+          category: txForm.category,
+          date: txForm.date,
+          dueDate: txForm.dueDate || txForm.date,
+          paid: txForm.paid,
+          recurring: txForm.recurring,
+          isSubscription: txForm.isSubscription,
+        });
+        setEditingTxId(null);
+        toast.success('Lançamento atualizado.', txForm.title.trim());
+      } else {
+        onAddTransaction({
+          title: txForm.title.trim(),
+          amount: num,
+          type: txForm.type,
+          category: txForm.category,
+          date: txForm.date,
+          dueDate: txForm.dueDate || txForm.date,
+          paid: txForm.paid,
+          recurring: txForm.recurring,
+          isSubscription: txForm.isSubscription,
+        });
+        toast.success('Lançamento registrado.', txForm.title.trim());
+      }
+      setTxForm({
+        title: '',
+        amount: '',
+        type: 'despesa',
+        category: 'Moradia',
+        date: `${selectedMonth}-15`,
+        dueDate: `${selectedMonth}-20`,
+        paid: false,
+        recurring: false,
+        isSubscription: false,
+      });
+    } finally {
+      setTimeout(() => setIsSubmittingTx(false), 180);
+    }
   };
 
   const startEditTx = (tx: Transaction) => {
@@ -320,7 +338,10 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
     const target = Math.max(0, Number(goalForm.targetAmount.replace(',', '.')));
     const current = Math.max(0, Number(goalForm.currentAmount.replace(',', '.') || '0'));
     const monthly = Math.max(0, Number(goalForm.monthlyContribution.replace(',', '.') || '0'));
-    if (!goalForm.name.trim() || target <= 0) return;
+    if (!goalForm.name.trim() || target <= 0) {
+      toast.error('Dados inválidos.', 'Informe o nome e o objetivo financeiro da meta.');
+      return;
+    }
 
     onAddGoal({
       name: goalForm.name.trim(),
@@ -330,6 +351,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
       monthlyContribution: monthly,
       isEmergencyReserve: goalForm.isEmergencyReserve,
     });
+    toast.success('Meta criada.', goalForm.name.trim());
     setGoalForm({
       name: '',
       targetAmount: '',
@@ -477,15 +499,17 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
 
   return (
     <div className="w-full max-w-[1120px] mx-auto space-y-4">
-      {/* Título principal sempre visível (34px, cor texto) */}
-      <header className="space-y-1">
-        <h1 className="text-[34px] font-bold tracking-tight text-texto leading-tight">
-          FINANÇAS
-        </h1>
-        <p className="text-[13px] text-texto-secundario">
-          Organize seu dinheiro, acompanhe sua rotina e mantenha o controle.
-        </p>
-      </header>
+      {/* Título principal em Title Case apenas na visão principal (subviews usam barra circular de voltar) */}
+      {subTab === 'visao' && (
+        <header className="space-y-1">
+          <h1 className="text-[28px] sm:text-[34px] font-bold tracking-tight text-texto leading-tight">
+            Finanças
+          </h1>
+          <p className="text-[13px] text-texto-secundario">
+            Organize seu dinheiro, acompanhe sua rotina e mantenha o controle.
+          </p>
+        </header>
+      )}
 
       {/* SegmentedTabs roláveis com altura 44px */}
       <div
@@ -939,8 +963,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
             onSubmit={(e) => {
               e.preventDefault();
               onSavePayslip(payslipDraft);
-              setPayslipSavedMsg('Holerite salvo e aplicado ao cálculo de comprometimento.');
-              setTimeout(() => setPayslipSavedMsg(''), 3500);
+              toast.success('Holerite salvo.', 'Aplicado ao cálculo de comprometimento.');
             }}
             className={`${cardSurface} space-y-4`}
           >
@@ -1063,12 +1086,6 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
             >
               Salvar holerite
             </button>
-            {payslipSavedMsg && (
-              <p className="text-[12px] font-semibold text-positivo inline-flex items-center gap-1.5">
-                <CheckCircle2 size={16} aria-hidden="true" />
-                <span>{payslipSavedMsg}</span>
-              </p>
-            )}
           </form>
 
           <div className={`${cardSurface} space-y-3`}>
@@ -1223,7 +1240,8 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
               <div className="flex gap-2 pt-2">
                 <button
                   type="submit"
-                  className="nilo-botao flex-1 min-h-[44px] px-4 py-2 rounded-full bg-petroleo hover:bg-petroleo-medio text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5"
+                  disabled={isSubmittingTx}
+                  className="nilo-botao flex-1 min-h-[44px] px-4 py-2 rounded-full bg-petroleo hover:bg-petroleo-medio text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
                 >
                   <Plus size={18} aria-hidden="true" />
                   <span>{editingTxId ? 'Salvar alterações' : 'Registrar'}</span>
@@ -1341,7 +1359,10 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
 
                           <button
                             type="button"
-                            onClick={() => onUpdateTransaction({ ...tx, paid: !tx.paid })}
+                            onClick={() => {
+                              onUpdateTransaction({ ...tx, paid: !tx.paid });
+                              toast.info(tx.paid ? 'Marcado como pendente.' : 'Marcado como pago.', tx.title);
+                            }}
                             className={`nilo-botao min-h-[44px] px-3 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 ${
                               tx.paid
                                 ? 'bg-superficie-suave text-positivo'
@@ -1367,7 +1388,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => onDeleteTransaction(tx.id)}
+                            onClick={() => setTxToDelete(tx)}
                             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-negativo hover:bg-fundo transition-colors"
                             aria-label={`Excluir ${tx.title}`}
                           >
@@ -1500,6 +1521,16 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
               })}
             </div>
           </div>
+
+          <div className="pt-2 flex justify-end">
+            <button
+              type="button"
+              onClick={() => toast.success('Orçamento atualizado.')}
+              className="nilo-botao min-h-[44px] px-6 rounded-full bg-petroleo hover:bg-petroleo-medio text-white text-[13px] font-semibold transition-colors"
+            >
+              Salvar orçamento
+            </button>
+          </div>
         </div>
       )}
 
@@ -1607,12 +1638,19 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            const aporteVal = Math.max(50, g.monthlyContribution);
+                            const newAmount = g.currentAmount + aporteVal;
                             onUpdateGoal({
                               ...g,
-                              currentAmount: g.currentAmount + Math.max(50, g.monthlyContribution),
-                            })
-                          }
+                              currentAmount: newAmount,
+                            });
+                            if (newAmount >= g.targetAmount) {
+                              toast.success('Meta atingida!', g.name);
+                            } else {
+                              toast.success('Aporte na meta registrado.', g.name);
+                            }
+                          }}
                           className="nilo-botao min-h-[44px] px-3.5 py-1 rounded-full bg-superficie-suave hover:bg-divisor text-petroleo text-[12px] font-semibold inline-flex items-center gap-1"
                         >
                           <Plus size={14} aria-hidden="true" />
@@ -1623,7 +1661,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDeleteGoal(g.id)}
+                          onClick={() => setGoalToDelete(g)}
                           className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-negativo hover:bg-fundo transition-colors"
                           aria-label={`Excluir ${g.name}`}
                         >
@@ -1733,6 +1771,56 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
           </form>
         </div>
       )}
+
+      <Dialog
+        open={Boolean(txToDelete)}
+        title="Excluir lançamento?"
+        description={
+          txToDelete
+            ? `Tem certeza que deseja excluir "${txToDelete.title}" (${formatBRL(txToDelete.amount, state.hideValues)})?`
+            : ''
+        }
+        confirmLabel="Excluir"
+        cancelLabel="Cancelar"
+        variant="destructive"
+        onCancel={() => setTxToDelete(null)}
+        onConfirm={() => {
+          if (!txToDelete) return;
+          const snapshot = txToDelete;
+          setTxToDelete(null);
+          onDeleteTransaction(snapshot.id);
+          toast.info('Lançamento excluído.', snapshot.title, {
+            actionLabel: 'Desfazer',
+            onAction: () => {
+              onRestoreTransaction?.(snapshot);
+              toast.success('Lançamento restaurado.', snapshot.title);
+            },
+          });
+        }}
+      />
+
+      <Dialog
+        open={Boolean(goalToDelete)}
+        title="Excluir meta financeira?"
+        description={
+          goalToDelete
+            ? `Deseja remover "${goalToDelete.name}"? Essa ação remove a meta da sua lista de cofres.`
+            : ''
+        }
+        confirmLabel="Excluir"
+        cancelLabel="Cancelar"
+        variant="destructive"
+        onCancel={() => setGoalToDelete(null)}
+        onConfirm={() => {
+          if (!goalToDelete) return;
+          const deletedName = goalToDelete.name;
+          const id = goalToDelete.id;
+          setGoalToDelete(null);
+          onDeleteGoal(id);
+          toast.info('Meta excluída.', deletedName);
+        }}
+      />
     </div>
   );
 };
+

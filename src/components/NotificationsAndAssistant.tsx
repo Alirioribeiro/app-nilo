@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { NiloAppState, NotificationItem, NotificationPrefs } from '../types/nilo';
+import { useToast } from './ui/Toast';
 
 function getNotificationBadge(category: NotificationItem['category']) {
   switch (category) {
@@ -73,6 +74,7 @@ export const NotificationsDrawer: React.FC<{
   onDelete,
   onUpdatePrefs,
 }) => {
+  const toast = useToast();
   const [filterCat, setFilterCat] = useState<'Todas' | 'Não lidas' | 'Preferências'>('Todas');
 
   if (!open) return null;
@@ -83,7 +85,7 @@ export const NotificationsDrawer: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-texto/45 backdrop-blur-xs flex justify-end"
+      className="fixed inset-0 z-50 bg-texto/50 flex justify-end"
       role="dialog"
       aria-modal="true"
       aria-label="Central de notificações"
@@ -99,7 +101,10 @@ export const NotificationsDrawer: React.FC<{
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={onMarkAllRead}
+              onClick={() => {
+                onMarkAllRead();
+                toast.info('Notificações marcadas como lidas.');
+              }}
               className="nilo-botao min-h-[44px] px-3 rounded-xl hover:bg-fundo text-xs font-bold text-acao flex items-center gap-1"
             >
               <CheckCheck className="w-4 h-4" />
@@ -217,7 +222,10 @@ export const NotificationsDrawer: React.FC<{
                         )}
                         <button
                           type="button"
-                          onClick={() => onDelete(n.id)}
+                          onClick={() => {
+                            onDelete(n.id);
+                            toast.info('Notificação removida.');
+                          }}
                           className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-negativo hover:bg-fundo"
                           aria-label="Excluir notificação"
                         >

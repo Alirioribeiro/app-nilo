@@ -44,7 +44,7 @@ function setCachedStatus(url: string, ok: boolean) {
 const FALLBACK_COLORS = [
   '#03454F', // petróleo
   '#007E89', // ação
-  '#005F68', // petróleo médio
+  '#0E5A60', // petróleo intermediário
   '#1F8A70', // positivo
   '#5E7F82', // texto secundário
   '#7D5E13', // dourado acessível

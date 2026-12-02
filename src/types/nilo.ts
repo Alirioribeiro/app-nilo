@@ -53,6 +53,7 @@ export interface DashboardWidgetConfig {
     | 'jornada_avatar';
   label: string;
   visible: boolean;
+  size?: 'P' | 'M' | 'G';
 }
 
 export interface UserProfile {
@@ -322,6 +323,7 @@ export interface GamificationState {
   xp: number;
   coins: number;
   completedLessons: string[];
+  favoriteLessons?: string[];
   passedQuizzes: string[];
   completedChallenges: string[];
   unlockedItems: string[];

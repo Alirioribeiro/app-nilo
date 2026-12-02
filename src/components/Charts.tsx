@@ -4,7 +4,7 @@ import { formatBRL, formatNumber } from '../utils/finance';
 export const NILO_CHART_COLORS = [
   '#03454F', // petróleo
   '#007E89', // ação
-  '#00B8BD', // turquesa
+  '#2A9D8F', // turquesa
   '#C9A24A', // dourado
   '#5E7F82', // secundário
 ];
@@ -59,7 +59,7 @@ export const AllocationDonut: React.FC<{
             cy={size / 2}
             r={radius}
             fill="none"
-            stroke="#DCE5E7"
+            stroke="#B9D6D1"
             strokeWidth={strokeWidth}
           />
           {items.map((item, idx) => {
@@ -225,8 +225,8 @@ export const TrendAreaChart: React.FC<{
       >
         <defs>
           <linearGradient id="niloAreaFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#00B8BD" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#00B8BD" stopOpacity="0.02" />
+            <stop offset="0%" stopColor="#2A9D8F" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#2A9D8F" stopOpacity="0.02" />
           </linearGradient>
         </defs>
         <path d={areaPath} fill="url(#niloAreaFill)" />
@@ -254,7 +254,7 @@ export const TrendAreaChart: React.FC<{
             cy={c.y}
             r="3.5"
             fill="#03454F"
-            stroke="#00B8BD"
+            stroke="#2A9D8F"
             strokeWidth="2"
           />
         ))}
