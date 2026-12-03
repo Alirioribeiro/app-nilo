@@ -191,7 +191,12 @@ try {
   await page.getByRole('button', { name: 'Abrir perfil e privacidade', exact: true }).click();
   await page.getByRole('button', { name: 'Conta e Sincronização', exact: true }).click();
   await page.getByRole('button', { name: 'Entrar com Google', exact: true }).waitFor();
-  assert.equal((await get(a.token)).state, null);
+  // Account deletion invalidates its Firebase credential. A second account remains intact.
+  const deletedAccount = await fetch(base + '/api/me/state', {
+    headers: { Authorization: `Bearer ${a.token}` },
+  });
+  assert.equal(deletedAccount.status, 401);
+  assert.equal((await get(b.token)).state.hideValues, false);
 
   console.log(
     'Navegador: visitante, troca de contas, reenvio após HTTP 503, conflito, restauração e exclusão confirmada.'
