@@ -133,6 +133,27 @@ try {
   await shown().waitFor();
   assert.equal((await get(a.token)).state.hideValues, false);
 
+  const openPrivacy = async () => {
+    await page.getByRole('button', { name: 'Abrir perfil e privacidade', exact: true }).click();
+    await page.getByRole('button', { name: 'Conta Google & Nuvem', exact: true }).click();
+    return page.getByRole('checkbox', { name: /Concordo com o armazenamento dos meus registros financeiros/ });
+  };
+  const closePrivacy = () => page.getByRole('button', { name: 'Fechar tela de conta' }).click();
+  const waitConsent = async (token, accepted) => {
+    for (let i=0;i<60;i++) {
+      const profile = (await get(token)).state.profile;
+      if (profile.lgpdConsentAccepted === accepted &&
+          (accepted ? profile.lgpdConsentVersion === 'nilo-privacy-v1' && Number.isFinite(Date.parse(profile.lgpdConsentDate)) : !profile.lgpdConsentVersion && !profile.lgpdConsentDate)) return;
+      await new Promise(resolve => setTimeout(resolve,500));
+    }
+    throw Error('Consentimento não persistiu conforme esperado');
+  };
+  let consent = await openPrivacy();
+  assert.equal(await consent.isChecked(),false);
+  await consent.check();
+  await closePrivacy();
+  await waitConsent(a.token,true);
+
   // Simula falha HTTP 503 repetida no PUT, restaura rede e valida reenvio automático
   let failures = 0;
   const block = async (route) => {
@@ -191,12 +212,23 @@ try {
   await waitSynced();
   await shown().waitFor();
   assert.equal((await get(b.token)).state.hideValues, false);
+  consent = await openPrivacy();
+  assert.equal(await consent.isChecked(),false);
+  await closePrivacy();
+  await waitConsent(b.token,false);
 
   await logout();
   await hidden().waitFor();
   await login(aEmail, false);
   await waitSynced();
   await hidden().waitFor();
+
+  consent = await openPrivacy();
+  assert.equal(await consent.isChecked(),true);
+  await consent.uncheck();
+  await closePrivacy();
+  await waitConsent(a.token,false);
+  console.log('LGPD: aceite persistido, isolamento entre contas e revogação no navegador aprovados.');
 
   // Falha no DELETE preserva sessão e dados; próximo DELETE confirmado encerra sessão
   const blockDelete = async (route) =>
