@@ -42,6 +42,10 @@ export function formatPercent(value: number, withSign = false, hide = false): st
   })}%`;
 }
 
+export function formatSalaryCommitment(value: number | null, digits = 1): string {
+  return value !== null && Number.isFinite(value) ? `${formatNumber(value, digits)}%` : 'Indisponível';
+}
+
 export function formatNumber(value: number, decimals = 2): string {
   if (!Number.isFinite(value)) return '—';
   return value.toLocaleString('pt-BR', {

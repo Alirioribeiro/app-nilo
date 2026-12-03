@@ -6,15 +6,17 @@ O **Nilo** é um aplicativo web e mobile-first completo de gestão financeira pe
 O Nilo integra controle de orçamento, simuladores financeiros, cotações de ativos da B3 em tempo real com cache local, PWA instalável (TWA para Android) e suporte a sincronização segura em nuvem.
 
 ## Como Rodar Localmente
+Use Node.js 24, conforme o arquivo `.nvmrc`.
+
 1. **Instalar dependências**:
    ```bash
-   npm install
+   npm ci
    ```
 2. **Executar em modo de desenvolvimento**:
    ```bash
-   npm run dev
+   npm run server:dev
    ```
-   O aplicativo estará disponível em `http://localhost:3000`.
+   O aplicativo e a API estarão disponíveis em `http://localhost:3000`. Para trabalhar apenas na interface com o Vite, use `npm run dev`.
 
 ## Variáveis de Ambiente Necessárias
 Configure as seguintes variáveis no seu ambiente (sem expor valores sensíveis):
@@ -28,6 +30,7 @@ Configure as seguintes variáveis no seu ambiente (sem expor valores sensíveis)
 ## Como Testar
 - **Compilação e Verificação de Tipos**:
   ```bash
+  npm run lint
   npm run build
   ```
 - **Testes Unitários**:
