@@ -318,7 +318,8 @@ export function createFreshAccountState(name: string, email: string): NiloAppSta
 export function hasStoredUserState(uid: string): boolean {
   try {
     const uidKey = `${USER_STATE_PREFIX}${uid}`;
-    return Boolean(localStorage.getItem(uidKey));
+    // Legacy guest data is also a stored state, not an empty account.
+    return Boolean(localStorage.getItem(uidKey) ?? (uid === GUEST_UID ? localStorage.getItem(LEGACY_STATE_KEY) : null));
   } catch {
     return false;
   }
