@@ -17,6 +17,9 @@ const email = 'test@example.invalid', name = 'Teste';
 const state = freshAccount(name, email);
 
 try {
+  for (const invalid of [undefined, -1, 1.5, NaN]) {
+    await assert.rejects(upsertUserStateByUid(uid,email,name,state,invalid as number), /Versão/);
+  }
   const initial = await Promise.all([upsertUserStateByUid(uid, email, name, state, 0), upsertUserStateByUid(uid, email, name, { ...state, hideValues: true }, 0)]);
   assert.equal(initial.filter(Boolean).length, 1, 'Apenas uma criação simultânea');
   const saved = (await getUserStateByUid(uid))!;
