@@ -194,9 +194,10 @@ function NiloAppShell() {
         }
       }
 
-      if (!hasStoredUserState(activeUidRef.current)) {
-        const idbState = await readUserStateFromIndexedDB(activeUidRef.current);
-        if (!cancelled && idbState) {
+      const storedUid = activeUidRef.current;
+      if (!hasStoredUserState(storedUid)) {
+        const idbState = await readUserStateFromIndexedDB(storedUid);
+        if (!cancelled && idbState && activeUidRef.current === storedUid) {
           skipDirtyRef.current = true;
           setState({ ...idbState, theme: 'light' });
         }
@@ -227,6 +228,8 @@ function NiloAppShell() {
       !CLOUD_ENABLED ||
       !isFirebaseConfigured ||
       !session ||
+      session.uid !== uid ||
+      activeUidRef.current !== uid ||
       session.provider === 'demo' ||
       uid === GUEST_UID
     ) {
@@ -247,7 +250,7 @@ function NiloAppShell() {
     syncInflightRef.current = true;
     try {
       if (forceFetch || meta.version === null || !meta.pending) {
-        const fetchRes = await fetchCloudState();
+        const fetchRes = await fetchCloudState(uid);
         if (activeUidRef.current !== uid) return;
         if (!fetchRes.ok || !fetchRes.data) {
           setSyncStatusMessage(
@@ -313,7 +316,7 @@ function NiloAppShell() {
 
       setSyncStatusMessage('Sincronizando...');
       const snapshot = stateRef.current;
-      const putRes = await syncCloudState(snapshot, meta.version ?? 0);
+      const putRes = await syncCloudState(snapshot, meta.version ?? 0, uid);
       if (activeUidRef.current !== uid) return;
 
       if (putRes.ok && putRes.data) {
@@ -415,8 +418,10 @@ function NiloAppShell() {
 
         if (activeUidRef.current !== fbUser.uid) return;
         skipDirtyRef.current = true;
-        setState({ ...candidate, theme: 'light' });
-        saveUserState(fbUser.uid, { ...candidate, theme: 'light' });
+        const accountState = { ...candidate, theme: 'light' as const };
+        stateRef.current = accountState;
+        setState(accountState);
+        saveUserState(fbUser.uid, accountState);
         setSyncStatusMessage(
           storedMeta.conflict ? 'Conflito: alterações locais preservadas.' : ''
         );
@@ -950,7 +955,9 @@ function NiloAppShell() {
 
   const handleRestoreCloudVersion = async () => {
     if (!isRealFirebaseUser) return;
-    const res = await fetchCloudState();
+    const uid = activeUid;
+    const res = await fetchCloudState(uid);
+    if (activeUidRef.current !== uid) return;
     if (!res.ok || !res.data) {
       setSyncStatusMessage('Não foi possível restaurar. Dados locais preservados.');
       throw new Error(res.message);
@@ -982,12 +989,15 @@ function NiloAppShell() {
 
   const handleKeepLocalOnConflict = async () => {
     if (!isRealFirebaseUser) return;
-    const fetchRes = await fetchCloudState();
+    const uid = activeUid;
+    const fetchRes = await fetchCloudState(uid);
+    if (activeUidRef.current !== uid) return;
     if (!fetchRes.ok || !fetchRes.data) {
       toast.error('Falha ao consultar versão atual da nuvem.');
       return;
     }
-    const putRes = await syncCloudState(stateRef.current, fetchRes.data.version);
+    const putRes = await syncCloudState(stateRef.current, fetchRes.data.version, uid);
+    if (activeUidRef.current !== uid) return;
     if (putRes.ok && putRes.data) {
       const nextMeta: SyncMeta = {
         version: putRes.data.version,
@@ -1020,7 +1030,12 @@ function NiloAppShell() {
   const handleDeleteAllAccountData = async (): Promise<boolean> => {
     setAuthError('');
     if (isRealFirebaseUser && CLOUD_ENABLED) {
-      const delRes = await deleteCloudState();
+      const uid = activeUid;
+      const delRes = await deleteCloudState(uid);
+      if (activeUidRef.current !== uid && activeUidRef.current !== GUEST_UID) {
+        if (delRes.ok) clearUserState(uid);
+        return delRes.ok;
+      }
       if (!delRes.ok) {
         setAuthError(delRes.message);
         return false;
