@@ -1,3 +1,4 @@
+import { requiresDatabaseTls, secureDatabaseUrl } from './connectionSecurity.ts';
 import { Pool } from 'pg';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from './schema.ts';
@@ -6,13 +7,12 @@ const databaseUrl = process.env.DATABASE_URL?.trim() || '';
 const sqlHost = process.env.SQL_HOST?.trim() || '';
 export const isSqlConfigured = databaseUrl.length > 0 || sqlHost.length > 0;
 
-const useSsl = process.env.SQL_SSL === 'true';
+const useSsl = requiresDatabaseTls(sqlHost || 'localhost', process.env);
 
 export const pool: Pool | null = isSqlConfigured
   ? databaseUrl.length > 0
     ? new Pool({
-        connectionString: databaseUrl,
-        ssl: useSsl ? { rejectUnauthorized: true } : undefined,
+        connectionString: secureDatabaseUrl(databaseUrl, process.env),
         max: 10,
         connectionTimeoutMillis: 15000,
       })
