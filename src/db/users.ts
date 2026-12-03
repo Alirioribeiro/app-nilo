@@ -61,11 +61,14 @@ export async function upsertUserStateByUid(
   email: string,
   displayName: string,
   stateJson: unknown,
-  clientVersion?: number
+  clientVersion: number
 ) {
   const database = requireDb();
 
-  if (typeof clientVersion === 'number' && clientVersion > 0) {
+  if (!Number.isSafeInteger(clientVersion) || clientVersion < 0) {
+    throw new Error('Versão de estado obrigatória e inválida.');
+  }
+  if (clientVersion > 0) {
     const existingUser = await database
       .select()
       .from(users)
