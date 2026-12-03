@@ -1,3 +1,4 @@
+import type { TickerCorporateAction } from '../utils/portfolioLedger';
 export type MainTab = 'inicio' | 'financas' | 'investir' | 'academia' | 'menu';
 
 export type ThemeMode = 'light' | 'dark';
@@ -351,6 +352,8 @@ export interface NiloAppState {
   otherAssets: OtherAssetItem[];
   assets: Asset[];
   portfolioTransactions: PortfolioTransaction[];
+  /** Eventos confirmados, opcionais para compatibilidade com backups legados. */
+  corporateActions?: TickerCorporateAction[];
   dividends: DividendRecord[];
   favorites: string[];
   radar: string[];
