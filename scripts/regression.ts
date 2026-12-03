@@ -39,3 +39,16 @@ privacyTest('privacy: new account, legacy consent, explicit acceptance and revoc
  privacyAssert.equal(hasCurrentPrivacyConsent(second.profile),false);
  privacyAssert.equal(hasCurrentPrivacyConsent(updatePrivacyConsent(accepted,false)),false);
 });
+
+import { secureDatabaseUrl, requiresDatabaseTls } from '../src/db/connectionSecurity.ts';
+test('TLS: remote and production connections require certificate verification',()=>{
+ assert.equal(requiresDatabaseTls('localhost',{}),false);
+ assert.equal(requiresDatabaseTls('localhost',{NODE_ENV:'production'}),true);
+ assert.equal(requiresDatabaseTls('ep-example.neon.tech',{}),true);
+ for(const mode of ['disable','require','prefer','verify-ca','verify-full']) {
+  const url=new URL(secureDatabaseUrl('postgresql://test:fake@ep-example.neon.tech/test?sslmode='+mode+'&uselibpqcompat=true',{}));
+  assert.equal(url.searchParams.get('sslmode'),'verify-full');
+  assert.equal(url.searchParams.has('uselibpqcompat'),false);
+ }
+ assert.equal(new URL(secureDatabaseUrl('postgresql://test:fake@127.0.0.1/test',{})).searchParams.has('sslmode'),false);
+});
