@@ -1,0 +1,33 @@
+/* ALT-015.1 / ALT-020: preview visual isolado; não ativa o tema em produção. */
+[data-nilo-theme="champagne"] {
+  --color-petroleo: #36352F;
+  --color-petroleo-medio: #435B50;
+  --color-acao: #435B50;
+  --color-turquesa: #435B50;
+  --color-fundo: #F7F5F0;
+  --color-superficie: #FFFDFA;
+  --color-superficie-suave: #E8DFD0;
+  --color-superficie-alt: #F7F5F0;
+  --color-texto: #36352F;
+  --color-texto-secundario: #6E675E;
+  --color-divisor: #D4CABC;
+  --color-borda-sutil: #D4CABC;
+  --color-positivo: #326A50;
+  --color-negativo: #A34C40;
+  --color-dourado: #B59A74;
+  --color-dourado-texto: #765B36;
+  --color-header: #36352F;
+  --color-header-text: #FFFDFA;
+  --color-sheet: #F7F5F0;
+  --color-card: #E8DFD0;
+  --color-text: #36352F;
+  --color-muted: #6E675E;
+  --color-accent: #435B50;
+  --color-accent-2: #36352F;
+  --color-positive: #326A50;
+  --color-negative: #A34C40;
+  --color-divider: #D4CABC;
+  --nilo-radius: 20px;
+  background: var(--color-fundo);
+  color: var(--color-texto);
+}
