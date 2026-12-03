@@ -1445,6 +1445,7 @@ export const INITIAL_STATE: NiloAppState = {
   favorites: ['ITSA4', 'GGRC11', 'BBAS3'],
   radar: ['ITSA4', 'CMIG4', 'GGRC11', 'EGIE3'],
   pausedTickers: [],
+  allocationTargets: {},
   valuationSettings: {
     bazinMinYieldPct: 6.0,
     safetyMarginPct: 20.0,
