@@ -57,6 +57,32 @@ jobs:
       - name: API e navegador com Firebase Emulator
         run: |
           "$NILO_TOOLS_DIR/node_modules/.bin/firebase" emulators:exec --only auth --project demo-nilo "bash scripts/test-api-ci.sh"
+      - name: Certificados PostgreSQL reais — somente banco isolado
+        env:
+          PG_TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Nilo CI Root' -keyout "$tmp/ca.key" -out "$tmp/ca.crt"
+          openssl req -newkey rsa:2048 -nodes -subj '/CN=localhost' -keyout "$tmp/server.key" -out "$tmp/server.csr"
+          printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > "$tmp/extensions"
+          openssl x509 -req -in "$tmp/server.csr" -CA "$tmp/ca.crt" -CAkey "$tmp/ca.key" -CAcreateserial -days 1 -extfile "$tmp/extensions" -out "$tmp/server.crt"
+          docker cp "$tmp/server.key" "$PG_TEST_CONTAINER:/tmp/nilo-ci.key"
+          docker cp "$tmp/server.crt" "$PG_TEST_CONTAINER:/tmp/nilo-ci.crt"
+          docker exec "$PG_TEST_CONTAINER" chown postgres:postgres /tmp/nilo-ci.key /tmp/nilo-ci.crt
+          docker exec "$PG_TEST_CONTAINER" chmod 600 /tmp/nilo-ci.key
+          docker exec -u postgres "$PG_TEST_CONTAINER" psql -U nilo -d nilo_test -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_cert_file = '/tmp/nilo-ci.crt'"
+          docker exec -u postgres "$PG_TEST_CONTAINER" psql -U nilo -d nilo_test -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl_key_file = '/tmp/nilo-ci.key'"
+          docker exec -u postgres "$PG_TEST_CONTAINER" psql -U nilo -d nilo_test -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ssl = 'on'"
+          docker exec -u postgres "$PG_TEST_CONTAINER" psql -U nilo -d nilo_test -v ON_ERROR_STOP=1 -c "SELECT pg_reload_conf()"
+          for i in $(seq 1 30); do
+            if [[ $(docker exec -u postgres "$PG_TEST_CONTAINER" psql -U nilo -d nilo_test -Atc 'SHOW ssl') == on ]]; then break; fi
+            sleep 1
+          done
+          test "$(docker exec -u postgres "$PG_TEST_CONTAINER" psql -U nilo -d nilo_test -Atc 'SHOW ssl')" = on
+          NODE_ENV=production NODE_EXTRA_CA_CERTS="$tmp/ca.crt" NILO_TLS_EXPECT=trusted npx --no-install tsx scripts/test-db-tls.ts
+          env -u NODE_EXTRA_CA_CERTS NODE_ENV=production NILO_TLS_EXPECT=untrusted npx --no-install tsx scripts/test-db-tls.ts
       - name: Diagnóstico
         if: failure()
         uses: actions/upload-artifact@v4
