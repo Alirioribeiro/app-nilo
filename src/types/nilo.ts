@@ -357,6 +357,7 @@ export interface NiloAppState {
   pausedTickers: string[];
   valuationSettings: ValuationSettings;
   prioritizationWeights: PrioritizationWeights;
+  allocationTargets?: Record<string, number>;
   portfolioSnapshots: { month: string; marketValue: number; invested: number }[];
   gamification: GamificationState;
   avatar: EquippedAvatar;
