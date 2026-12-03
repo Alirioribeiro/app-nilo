@@ -66,3 +66,37 @@ jobs:
             /tmp/nilo-test-server.log
             /tmp/nilo-browser-failure.png
           if-no-files-found: ignore
+
+  dependency-audit:
+    name: Auditoria de dependências (npm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Auditar lockfile completo e dependências de produção
+        run: |
+          mkdir -p /tmp/nilo-audit
+          npm audit --package-lock-only --json > /tmp/nilo-audit/all.json || true
+          npm audit --package-lock-only --omit=dev --json > /tmp/nilo-audit/production.json || true
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          for (const scope of ['all', 'production']) {
+            const report = JSON.parse(readFileSync('/tmp/nilo-audit/' + scope + '.json', 'utf8'));
+            if (report.error || !report.metadata?.vulnerabilities) throw Error('Auditoria indisponível: ' + scope);
+            console.log(scope, JSON.stringify(report.metadata.vulnerabilities));
+            for (const [name, entry] of Object.entries(report.vulnerabilities ?? {})) {
+              console.log(JSON.stringify({ scope, name, severity: entry.severity, direct: entry.isDirect, fix: entry.fixAvailable }));
+            }
+            if (scope === 'production' && (report.metadata.vulnerabilities.high || report.metadata.vulnerabilities.critical)) process.exitCode = 1;
+          }
+          NODE
+      - name: Preservar resultados da auditoria
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auditoria-dependencias
+          path: /tmp/nilo-audit/*.json
+          if-no-files-found: error
