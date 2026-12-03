@@ -285,6 +285,16 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   assert.equal(result.candidates[0].asset.ticker, 'BOM3', 'Empresa rentável deve vencer empresa com ROE=0');
   assert.equal(result.candidates[0].suggestedShares, 5, 'R$ 105 / R$ 20 = 5 ações');
   assert.equal(result.candidates[0].suggestedAmount, 100);
+  assert.equal(result.allocatedCash,100);
+  assert.equal(result.remainingCash,5);
+  assert.equal(result.candidates[1].suggestedShares,0);
+  const multi = scoreAssetsForAporte([goodAsset,{...goodAsset,ticker:'OUTR3',price:3}],[],[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,105,8);
+  assert.ok(multi.candidates.reduce((sum,c)=>sum+c.suggestedAmount,0)<=105);
+  assert.ok(multi.candidates.every(c=>Number.isInteger(c.suggestedShares)));
+  assert.ok(Math.abs(multi.allocatedCash+multi.remainingCash-105)<1e-8);
+  const empty = scoreAssetsForAporte([goodAsset],[],[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,0,8);
+  assert.equal(empty.allocatedCash,0);
+  assert.equal(empty.remainingCash,0);
   assert.ok(
     result.candidates[1].breakdown.quality < 20,
     `ROE=0 / ROIC=0 / Margem=0 devem penalizar qualidade (recebeu ${result.candidates[1].breakdown.quality})`
