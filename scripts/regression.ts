@@ -308,3 +308,31 @@ test('persistência de eventos: backup, conta nova, histórico inválido e recá
  assert.equal(validateState({...state,corporateActions:null}),null);
  assert.ok(validateState({...state,corporateActions:undefined}));
 });
+
+test('eventos corporativos sobrevivem à reabertura local e não vazam entre contas',()=>{
+ const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+ const data=new Map<string,string>();
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+   getItem:(key:string)=>data.get(key)??null,
+   setItem:(key:string,value:string)=>{data.set(key,String(value));},
+   removeItem:(key:string)=>{data.delete(key);}
+ }});
+ try{
+   const purchase={...tx('compra',100,'2026-01-01'),id:'local-buy',ticker:'ITSA4',unitPrice:10,costs:0};
+   const event:TickerCorporateAction={id:'local-split',ticker:'ITSA4',date:'2026-02-01',type:'desdobramento',numerator:2,denominator:1};
+   const account={...freshAccount(),portfolioTransactions:[purchase],corporateActions:[event]};
+   saveUserState('corporate-test-a',account);
+   saveUserState('corporate-test-b',freshAccount());
+   const reopened=loadUserState('corporate-test-a');
+   assert.deepEqual(reopened.corporateActions,[event]);
+   assert.deepEqual(loadUserState('corporate-test-b').corporateActions,[]);
+   const result=computePortfolioSummary(reopened.assets,reopened.portfolioTransactions,reopened.dividends,undefined,reopened.corporateActions);
+   assert.equal(result.ledgerError,null);
+   assert.equal(result.positions[0].quantity,200);
+   assert.equal(result.positions[0].avgPrice,5);
+   assert.equal(result.totalInvested,1000);
+ }finally{
+   if(original)Object.defineProperty(globalThis,'localStorage',original);
+   else Reflect.deleteProperty(globalThis,'localStorage');
+ }
+});
