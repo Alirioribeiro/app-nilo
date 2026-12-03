@@ -4,7 +4,8 @@ import {
   connectAuthEmulator,
   createUserWithEmailAndPassword,
   getAuth,
-  onAuthStateChanged,
+  onIdTokenChanged,
+  reload,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -159,5 +160,15 @@ export function subscribeAuthChanges(callback: (user: User | null) => void): () 
     callback(null);
     return () => {};
   }
-  return onAuthStateChanged(authInstance, callback);
+  return onIdTokenChanged(authInstance, callback);
+}
+
+/** Refresh an unverified account after returning from its verification link. */
+export async function refreshEmailVerification(): Promise<void> {
+  const user = authInstance?.currentUser;
+  if (!user || user.emailVerified) return;
+  await reload(user);
+  if (authInstance?.currentUser === user && user.emailVerified) {
+    await user.getIdToken(true);
+  }
 }
