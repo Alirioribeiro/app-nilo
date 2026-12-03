@@ -295,6 +295,18 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   const empty = scoreAssetsForAporte([goodAsset],[],[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,0,8);
   assert.equal(empty.allocatedCash,0);
   assert.equal(empty.remainingCash,0);
+  const existing = computePortfolioSummary(
+    [goodAsset,{...goodAsset,ticker:'OUTR3',price:20}],
+    [{id:'cap1',ticker:goodAsset.ticker,type:'compra',quantity:10,unitPrice:20,costs:0,date:'2026-01-01'},
+     {id:'cap2',ticker:'OUTR3',type:'compra',quantity:40,unitPrice:20,costs:0,date:'2026-01-01'}],[]).positions;
+  const capped = scoreAssetsForAporte([goodAsset],existing,[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,500,8);
+  assert.equal(capped.candidates[0].suggestedShares,3);
+  assert.equal(capped.allocatedCash,60);
+  assert.ok(capped.candidates[0].projectedAllocationPct<=25);
+  assert.equal(capped.remainingCash,440);
+  const uncertain=scoreAssetsForAporte([goodAsset],existing.map(p=>({...p,valuationEstimated:true})),[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,500,8);
+  assert.equal(uncertain.allocatedCash,0);
+  assert.ok(result.candidates[0].warnings.some(w=>w.includes('Carteira inicial concentrada')));
   assert.ok(
     result.candidates[1].breakdown.quality < 20,
     `ROE=0 / ROIC=0 / Margem=0 devem penalizar qualidade (recebeu ${result.candidates[1].breakdown.quality})`
