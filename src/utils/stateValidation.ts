@@ -43,7 +43,7 @@ const fields: Record<string, Check> = {
 for (const [key, checks] of Object.entries(nested)) fields[key] = shape(checks,true);
 export function freshAccount(name='Investidor',email=''): NiloAppState {
  const s = structuredClone(INITIAL_STATE);
- return {...s,profile:{...s.profile,name,email,monthlyContributionGoal:0,lgpdConsentAccepted:false,lgpdConsentDate:undefined},payslip:{...s.payslip,grossSalary:0,netSalary:0,discounts:0,benefits:0,otherIncome:0},budget:{...s.budget,overallLimit:0,categoryLimits:Object.fromEntries(categories.map(k=>[k,0])) as NiloAppState['budget']['categoryLimits']},transactions:[],goals:[],otherAssets:[],portfolioTransactions:[],dividends:[],favorites:[],radar:[],pausedTickers:[],portfolioSnapshots:[],gamification:{...s.gamification,xp:0,coins:0,history:[]},notifications:[]};
+ return {...s,profile:{...s.profile,name,email,monthlyContributionGoal:0,lgpdConsentAccepted:false,lgpdConsentDate:undefined,lgpdConsentVersion:undefined},payslip:{...s.payslip,grossSalary:0,netSalary:0,discounts:0,benefits:0,otherIncome:0},budget:{...s.budget,overallLimit:0,categoryLimits:Object.fromEntries(categories.map(k=>[k,0])) as NiloAppState['budget']['categoryLimits']},transactions:[],goals:[],otherAssets:[],assets:[],posts:[],blockedAuthors:[],portfolioTransactions:[],dividends:[],favorites:[],radar:[],pausedTickers:[],portfolioSnapshots:[],gamification:{...s.gamification,xp:0,coins:0,history:[]},notifications:[]};
 }
 export function validateState(v: unknown): NiloAppState | null {
  if (!obj(v) || !obj(v.profile) || !Array.isArray(v.assets)) return null;
