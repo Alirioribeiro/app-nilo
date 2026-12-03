@@ -27,6 +27,9 @@ import {
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+if (IS_PROD && (process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.VITE_FIREBASE_AUTH_EMULATOR_URL)) {
+  throw new Error('Firebase Auth Emulator não permitido em produção.');
+}
 
 const ALLOWED_GROUPS = new Set([
   'Dividendos',
@@ -396,6 +399,7 @@ async function startServer() {
         directives: {
           defaultSrc: ["'self'"],
           baseUri: ["'self'"],
+          ...(IS_PROD ? { frameAncestors: ["'self'"], formAction: ["'self'"] } : {}),
           scriptSrc: [
             "'self'",
             ...(IS_PROD ? [] : ["'unsafe-inline'", "'unsafe-eval'"]),
