@@ -134,3 +134,17 @@ test('integridade: registro legado do visitante não é tratado como conta vazia
    else Reflect.deleteProperty(globalThis,'localStorage');
  }
 });
+
+
+test('fluxo de caixa: previsão não equivale a recebimento; VA/VR fora do dinheiro',()=>{
+ const s=freshAccount();
+ s.payslip={...s.payslip,referenceMonth:'2026-12',netSalary:2000,benefits:500,otherIncome:100};
+ assert.equal(computeMonthlyCashflow(s,'2026-12').totalIncomePlanned,2100);
+ assert.equal(computeMonthlyCashflow(s,'2026-12').totalIncomeRealized,0);
+ s.payslip.salaryReceived=true;
+ assert.equal(computeMonthlyCashflow(s,'2026-12').totalIncomeRealized,2000);
+ s.payslip.otherIncomeReceived=true;
+ assert.equal(computeMonthlyCashflow(s,'2026-12').totalIncomeRealized,2100);
+ assert.equal(computeMonthlyCashflow(s,'2027-01').totalIncomeRealized,0);
+ assert.ok(validateState(s));
+});
