@@ -122,6 +122,24 @@ async function verifyAvatarAndNav() {
 let a;
 let b;
 try {
+  // ALT-020: independent visual laboratory, no financial data or API traffic.
+  const labContext = await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+  try {
+    const lab = await labContext.newPage();
+    const apiRequests = [];
+    lab.on('request', req => { if (new URL(req.url()).pathname.startsWith('/api/')) apiRequests.push(req.url()); });
+    await lab.goto(base + '/design-lab.html');
+    await lab.getByRole('heading',{name:'Nilo Design Lab'}).waitFor();
+    const btn = lab.getByRole('button',{name:'Testar interação'});
+    await btn.click();
+    await lab.getByRole('status').filter({hasText:'Toques: 1'}).waitFor();
+    assert.equal(await lab.getByRole('button',{name:'Indisponível'}).isDisabled(),true);
+    assert.ok(await btn.evaluate(el=>el.getBoundingClientRect().height >= 44),'Área de toque mínima');
+    assert.ok(await lab.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),'Sem overflow horizontal');
+    assert.equal(await lab.evaluate(()=>localStorage.length),0);
+    assert.deepEqual(apiRequests,[]);
+    console.log('Design Lab: renderização, interação, botão desabilitado, toque e isolamento aprovados.');
+  } finally { await labContext.close(); }
   await verifyAvatarAndNav();
   await page.goto(base);
   await shown().waitFor();
