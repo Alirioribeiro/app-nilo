@@ -12,7 +12,7 @@ export const pool: Pool | null = isSqlConfigured
   ? databaseUrl.length > 0
     ? new Pool({
         connectionString: databaseUrl,
-        ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+        ssl: useSsl ? { rejectUnauthorized: true } : undefined,
         max: 10,
         connectionTimeoutMillis: 15000,
       })
@@ -22,7 +22,7 @@ export const pool: Pool | null = isSqlConfigured
         user: process.env.SQL_USER,
         password: process.env.SQL_PASSWORD,
         database: process.env.SQL_DB_NAME,
-        ssl: useSsl ? { rejectUnauthorized: false } : false,
+        ssl: useSsl ? { rejectUnauthorized: true } : false,
         max: 10,
         connectionTimeoutMillis: 15000,
       })
