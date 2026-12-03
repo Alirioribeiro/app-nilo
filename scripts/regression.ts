@@ -148,3 +148,17 @@ test('fluxo de caixa: previsão não equivale a recebimento; VA/VR fora do dinhe
  assert.equal(computeMonthlyCashflow(s,'2027-01').totalIncomeRealized,0);
  assert.ok(validateState(s));
 });
+
+import { computePortfolioSummary } from '../src/utils/finance.ts';
+test('carteira: ausência de cotação sinaliza estimativa sem fingir perda total',()=>{
+ const purchase=tx('compra',2,'2026-12-01');
+ const s=computePortfolioSummary([], [purchase], []);
+ assert.deepEqual(s.missingQuoteTickers,['ITSA4']);
+ assert.equal(s.positions[0].valuationEstimated,true);
+ assert.equal(s.totalMarketValue,20);
+ const asset=INITIAL_STATE.assets.find(a=>a.ticker==='ITSA4')!;
+ assert.equal(computePortfolioSummary([{...asset,price:0}],[purchase],[]).positions[0].valuationEstimated,true);
+ const valid=computePortfolioSummary([{...asset,price:12}],[purchase],[]);
+ assert.deepEqual(valid.missingQuoteTickers,[]);
+ assert.equal(valid.totalMarketValue,24);
+});
