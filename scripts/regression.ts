@@ -162,3 +162,17 @@ test('carteira: ausência de cotação sinaliza estimativa sem fingir perda tota
  assert.deepEqual(valid.missingQuoteTickers,[]);
  assert.equal(valid.totalMarketValue,24);
 });
+
+import { calcDiscountedEquityCashFlow } from '../src/utils/finance.ts';
+test('FCD acionista: perpetuidade constante e projeções explícitas',()=>{
+ const constant=calcDiscountedEquityCashFlow([1,1,1,1,1],10,0)!;
+ assert.ok(Math.abs(constant.price-10)<1e-9);
+ assert.ok(Math.abs(constant.price-constant.presentValueFlows-constant.presentValueTerminal)<1e-9);
+ const one=calcDiscountedEquityCashFlow([2],12,2)!;
+ assert.ok(Math.abs(one.price-(2+2*1.02/.10)/1.12)<1e-9);
+ assert.equal(calcDiscountedEquityCashFlow([],10,2),null);
+ assert.equal(calcDiscountedEquityCashFlow([1,0],10,2),null);
+ assert.equal(calcDiscountedEquityCashFlow([1],10,10),null);
+ assert.equal(calcDiscountedEquityCashFlow([NaN],10,2),null);
+ assert.equal(calcDiscountedEquityCashFlow([1],10,-100),null);
+});
