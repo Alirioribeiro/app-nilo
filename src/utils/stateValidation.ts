@@ -35,6 +35,7 @@ const fields: Record<string, Check> = {
  otherAssets:arr(shape({id:str,name:str,category:str,estimatedValue:nonneg,updatedAt:str})),assets:arr(asset),
  portfolioTransactions:arr(shape({id:str,ticker:str,type:one('compra','venda'),quantity:positive,unitPrice:positive,costs:nonneg,date})),
  dividends:arr(shape({id:str,ticker:str,amount:nonneg,date,kind:one('Dividendo','JCP','Rendimento FII')})),
+ allocationTargets:optional(v=>obj(v)&&Object.entries(v).every(([k,p])=>/^[A-Z0-9]{1,20}$/.test(k)&&num(p)&&(p as number)>=0&&(p as number)<=100)&&(Object.keys(v).length===0||Math.abs(Object.values(v).reduce<number>((sum,p)=>sum+Number(p),0)-100)<1e-6)),
  favorites:arr(str),radar:arr(str),pausedTickers:arr(str),blockedAuthors:arr(str),
  portfolioSnapshots:arr(shape({month:str,marketValue:nonneg,invested:nonneg})),
  posts:arr(shape({id:str,authorName:str,authorHandle:str,isOfficial:bool,group:str,createdAt:str,content:str,likes:nonneg,likedByMe:optional(bool),isLocalDraft:optional(bool),reported:optional(bool),sharedAllocation:optional(arr(shape({label:str,pct:nonneg}))),comments:arr(shape({id:str,author:str,text:str,createdAt:str,isLocal:optional(bool)}))})),
@@ -43,7 +44,7 @@ const fields: Record<string, Check> = {
 for (const [key, checks] of Object.entries(nested)) fields[key] = shape(checks,true);
 export function freshAccount(name='Investidor',email=''): NiloAppState {
  const s = structuredClone(INITIAL_STATE);
- return {...s,profile:{...s.profile,name,email,monthlyContributionGoal:0,lgpdConsentAccepted:false,lgpdConsentDate:undefined,lgpdConsentVersion:undefined},payslip:{...s.payslip,grossSalary:0,netSalary:0,discounts:0,benefits:0,otherIncome:0},budget:{...s.budget,overallLimit:0,categoryLimits:Object.fromEntries(categories.map(k=>[k,0])) as NiloAppState['budget']['categoryLimits']},transactions:[],goals:[],otherAssets:[],assets:[],posts:[],blockedAuthors:[],portfolioTransactions:[],dividends:[],favorites:[],radar:[],pausedTickers:[],portfolioSnapshots:[],gamification:{...s.gamification,xp:0,coins:0,history:[]},notifications:[]};
+ return {...s,profile:{...s.profile,name,email,monthlyContributionGoal:0,lgpdConsentAccepted:false,lgpdConsentDate:undefined,lgpdConsentVersion:undefined},payslip:{...s.payslip,grossSalary:0,netSalary:0,discounts:0,benefits:0,otherIncome:0},budget:{...s.budget,overallLimit:0,categoryLimits:Object.fromEntries(categories.map(k=>[k,0])) as NiloAppState['budget']['categoryLimits']},transactions:[],goals:[],otherAssets:[],assets:[],posts:[],blockedAuthors:[],portfolioTransactions:[],dividends:[],favorites:[],radar:[],pausedTickers:[],allocationTargets:{},portfolioSnapshots:[],gamification:{...s.gamification,xp:0,coins:0,history:[]},notifications:[]};
 }
 export function validateState(v: unknown): NiloAppState | null {
  if (!obj(v) || !obj(v.profile) || !Array.isArray(v.assets)) return null;
