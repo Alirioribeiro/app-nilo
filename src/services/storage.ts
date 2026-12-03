@@ -1,5 +1,6 @@
-import { DEFAULT_WIDGETS, INITIAL_STATE, createDemoState } from '../data/initialState';
+import { DEFAULT_WIDGETS, createDemoState } from '../data/initialState';
 import { DashboardWidgetConfig, NiloAppState } from '../types/nilo';
+import { freshAccount } from '../utils/stateValidation';
 
 export interface AuthSession {
   uid: string;
@@ -198,7 +199,7 @@ export function startLocalProfileSession(
     provider: 'demo',
     createdAt: new Date().toISOString(),
   };
-  const existing = loadUserState(GUEST_UID, true);
+  const existing = loadUserState(GUEST_UID);
   const nextState: NiloAppState = {
     ...existing,
     profile: {
@@ -250,76 +251,67 @@ export function updatePrivacyConsent(profile: NiloAppState['profile'], accepted:
 }
 
 export function hydrateNiloState(parsed: Partial<NiloAppState>): NiloAppState {
+  const base = freshAccount();
   return {
-    ...INITIAL_STATE,
+    ...base,
     ...parsed,
     widgets: mergeWidgets(parsed.widgets),
-    profile: { ...INITIAL_STATE.profile, ...parsed.profile, lgpdConsentAccepted: hasCurrentPrivacyConsent({ ...INITIAL_STATE.profile, ...parsed.profile }) },
-    payslip: { ...INITIAL_STATE.payslip, ...parsed.payslip },
-    budget: { ...INITIAL_STATE.budget, ...parsed.budget },
-    transactions: Array.isArray(parsed.transactions) ? parsed.transactions : INITIAL_STATE.transactions,
-    goals: Array.isArray(parsed.goals) ? parsed.goals : INITIAL_STATE.goals,
-    otherAssets: Array.isArray(parsed.otherAssets) ? parsed.otherAssets : INITIAL_STATE.otherAssets,
-    assets: Array.isArray(parsed.assets) ? parsed.assets : INITIAL_STATE.assets,
+    profile: { ...base.profile, ...parsed.profile, lgpdConsentAccepted: hasCurrentPrivacyConsent({ ...base.profile, ...parsed.profile }) },
+    payslip: { ...base.payslip, ...parsed.payslip },
+    budget: { ...base.budget, ...parsed.budget },
+    transactions: Array.isArray(parsed.transactions) ? parsed.transactions : base.transactions,
+    goals: Array.isArray(parsed.goals) ? parsed.goals : base.goals,
+    otherAssets: Array.isArray(parsed.otherAssets) ? parsed.otherAssets : base.otherAssets,
+    assets: Array.isArray(parsed.assets) ? parsed.assets : base.assets,
     portfolioTransactions: Array.isArray(parsed.portfolioTransactions)
       ? parsed.portfolioTransactions
-      : INITIAL_STATE.portfolioTransactions,
-    dividends: Array.isArray(parsed.dividends) ? parsed.dividends : INITIAL_STATE.dividends,
-    favorites: Array.isArray(parsed.favorites) ? parsed.favorites : INITIAL_STATE.favorites,
-    radar: Array.isArray(parsed.radar) ? parsed.radar : INITIAL_STATE.radar,
+      : base.portfolioTransactions,
+    dividends: Array.isArray(parsed.dividends) ? parsed.dividends : base.dividends,
+    favorites: Array.isArray(parsed.favorites) ? parsed.favorites : base.favorites,
+    radar: Array.isArray(parsed.radar) ? parsed.radar : base.radar,
     pausedTickers: Array.isArray(parsed.pausedTickers)
       ? parsed.pausedTickers
-      : INITIAL_STATE.pausedTickers,
+      : base.pausedTickers,
     portfolioSnapshots: Array.isArray(parsed.portfolioSnapshots)
       ? parsed.portfolioSnapshots
-      : INITIAL_STATE.portfolioSnapshots,
-    posts: Array.isArray(parsed.posts) ? parsed.posts : INITIAL_STATE.posts,
+      : base.portfolioSnapshots,
+    posts: Array.isArray(parsed.posts) ? parsed.posts : base.posts,
     blockedAuthors: Array.isArray(parsed.blockedAuthors)
       ? parsed.blockedAuthors
-      : INITIAL_STATE.blockedAuthors,
+      : base.blockedAuthors,
     notifications: Array.isArray(parsed.notifications)
       ? parsed.notifications
-      : INITIAL_STATE.notifications,
+      : base.notifications,
     valuationSettings: {
-      ...INITIAL_STATE.valuationSettings,
+      ...base.valuationSettings,
       ...parsed.valuationSettings,
     },
     prioritizationWeights: {
-      ...INITIAL_STATE.prioritizationWeights,
+      ...base.prioritizationWeights,
       ...parsed.prioritizationWeights,
     },
     gamification: {
-      ...INITIAL_STATE.gamification,
+      ...base.gamification,
       ...parsed.gamification,
       favoriteLessons: Array.isArray(parsed.gamification?.favoriteLessons)
         ? parsed.gamification.favoriteLessons
         : [],
     },
     avatar: {
-      ...INITIAL_STATE.avatar,
+      ...base.avatar,
       ...parsed.avatar,
       animationsEnabled: parsed.avatar?.animationsEnabled ?? true,
       showOnHome: parsed.avatar?.showOnHome ?? true,
     },
     notificationPrefs: {
-      ...INITIAL_STATE.notificationPrefs,
+      ...base.notificationPrefs,
       ...parsed.notificationPrefs,
     },
   };
 }
 
 export function createFreshAccountState(name: string, email: string): NiloAppState {
-  return {
-    ...INITIAL_STATE,
-    widgets: DEFAULT_WIDGETS,
-    profile: {
-      ...INITIAL_STATE.profile,
-      name: name.trim() || INITIAL_STATE.profile.name,
-      email: email.trim(),
-      lgpdConsentAccepted: false,
-      lgpdConsentDate: undefined,
-    },
-  };
+  return freshAccount(name.trim() || 'Investidor', email.trim());
 }
 
 export function hasStoredUserState(uid: string): boolean {
@@ -338,15 +330,15 @@ export function loadUserState(uid: string, fallbackDemo = false): NiloAppState {
       localStorage.getItem(uidKey) ??
       (uid === GUEST_UID ? localStorage.getItem(LEGACY_STATE_KEY) : null);
     if (!raw) {
-      return fallbackDemo ? createDemoState() : { ...INITIAL_STATE, widgets: DEFAULT_WIDGETS };
+      return uid === GUEST_UID && fallbackDemo ? createDemoState() : freshAccount();
     }
     const parsed = JSON.parse(raw) as Partial<NiloAppState>;
     if (!parsed || typeof parsed !== 'object' || !parsed.profile) {
-      return fallbackDemo ? createDemoState() : { ...INITIAL_STATE, widgets: DEFAULT_WIDGETS };
+      return uid === GUEST_UID && fallbackDemo ? createDemoState() : freshAccount();
     }
     return hydrateNiloState(parsed);
   } catch {
-    return fallbackDemo ? createDemoState() : { ...INITIAL_STATE, widgets: DEFAULT_WIDGETS };
+    return uid === GUEST_UID && fallbackDemo ? createDemoState() : freshAccount();
   }
 }
 
