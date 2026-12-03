@@ -33,6 +33,7 @@ export interface SyncMeta {
 }
 
 export const GUEST_UID = 'guest_offline';
+export const DEMO_UID = 'nilo_demo_offline';
 
 const SESSION_KEY = 'nilo_auth_session_v1';
 const USER_STATE_PREFIX = 'nilo_user_state_v1_';
@@ -174,7 +175,7 @@ export function clearAuthSession(): void {
 
 export function startDemoSession(): { session: AuthSession; state: NiloAppState } {
   const session: AuthSession = {
-    uid: GUEST_UID,
+    uid: DEMO_UID,
     name: 'Visitante Offline',
     email: 'offline@nilo.local',
     provider: 'demo',
@@ -182,7 +183,7 @@ export function startDemoSession(): { session: AuthSession; state: NiloAppState 
   };
   const demoState = createDemoState();
   saveAuthSession(session);
-  saveUserState(GUEST_UID, demoState);
+  saveUserState(DEMO_UID, demoState);
   return { session, state: demoState };
 }
 
@@ -330,15 +331,15 @@ export function loadUserState(uid: string, fallbackDemo = false): NiloAppState {
       localStorage.getItem(uidKey) ??
       (uid === GUEST_UID ? localStorage.getItem(LEGACY_STATE_KEY) : null);
     if (!raw) {
-      return uid === GUEST_UID && fallbackDemo ? createDemoState() : freshAccount();
+      return uid === DEMO_UID && fallbackDemo ? createDemoState() : freshAccount();
     }
     const parsed = JSON.parse(raw) as Partial<NiloAppState>;
     if (!parsed || typeof parsed !== 'object' || !parsed.profile) {
-      return uid === GUEST_UID && fallbackDemo ? createDemoState() : freshAccount();
+      return uid === DEMO_UID && fallbackDemo ? createDemoState() : freshAccount();
     }
     return hydrateNiloState(parsed);
   } catch {
-    return uid === GUEST_UID && fallbackDemo ? createDemoState() : freshAccount();
+    return uid === DEMO_UID && fallbackDemo ? createDemoState() : freshAccount();
   }
 }
 
