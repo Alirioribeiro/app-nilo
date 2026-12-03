@@ -116,3 +116,21 @@ test('CALL coberta: strike abaixo do custo pode limitar resultado a prejuízo',(
  assert.equal(calcSyntheticCoveredCall(10,12,0.5).maxProfit,2.5);
  assert.equal(calcSyntheticCoveredCall(10,9,0.5).breakEven,9.5);
 });
+
+import { hasStoredUserState } from '../src/services/storage.ts';
+test('integridade: registro legado do visitante não é tratado como conta vazia',()=>{
+ const original=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+ const s=createFreshAccountState('Legado','legado@example.invalid');
+ s.payslip.netSalary=2220;
+ const entries=new Map<string,string>([['nilo_app_state_v1',JSON.stringify(s)]]);
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:(key:string)=>entries.get(key)??null}});
+ try {
+   assert.equal(hasStoredUserState(GUEST_UID),true);
+   assert.equal(loadUserState(GUEST_UID).payslip.netSalary,2220);
+   assert.equal(hasStoredUserState(DEMO_UID),false);
+   assert.equal(hasStoredUserState('other-account'),false);
+ } finally {
+   if(original) Object.defineProperty(globalThis,'localStorage',original);
+   else Reflect.deleteProperty(globalThis,'localStorage');
+ }
+});
