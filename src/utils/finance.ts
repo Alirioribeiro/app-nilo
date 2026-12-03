@@ -260,6 +260,9 @@ export interface ValuationResult {
   bazinNote: string;
   dcfPrice: number | null;
   dcfNote: string;
+  gordonPrice: number | null;
+  gordonNote: string;
+  referenceMethod: 'Bazin' | 'Graham' | 'Gordon' | null;
   fiiPatrimonialPrice: number | null;
   fairPrice: number | null;
   opportunityPrice: number | null;
@@ -313,6 +316,7 @@ export function evaluateAssetValuation(
   let bazinNote = 'Sem histórico de dividendos recorrentes para Bazin.';
   const minYield = cleanBazinMinPct / 100;
   if (
+    (isEquity || isFiiLike) &&
     isFiniteNum(asset.sustainableDividendPerShare) &&
     asset.sustainableDividendPerShare > 0
   ) {
@@ -323,24 +327,22 @@ export function evaluateAssetValuation(
     );
   }
 
-  let dcfPrice: number | null = null;
-  let dcfNote = 'FCD simplificado requer lucro/provento positivo e taxa de desconto > crescimento.';
+  // The dividend discount model is not a free-cash-flow valuation.
+  const dcfPrice: number | null = null;
+  const dcfNote = 'FCD indisponível: requer projeções de fluxo de caixa livre, taxa de desconto e valor terminal; lucro e payout não substituem esses dados.';
+  let gordonPrice: number | null = null;
+  let gordonNote = 'Gordon requer LPA positivo, payout informado entre 0 e 100% e taxa de desconto superior ao crescimento.';
   const ke = cleanDcfDiscountPct / 100;
   const g = cleanDcfGrowthPct / 100;
-  if (
-    isEquity &&
-    isFiniteNum(asset.lpa) &&
-    asset.lpa > 0 &&
-    ke > g + 0.01
-  ) {
-    const cleanPayout = isFiniteNum(asset.payout) ? asset.payout : 50;
-    const payoutRatio = Math.min(0.85, Math.max(0.25, cleanPayout / 100));
-    const baseDist = asset.lpa * payoutRatio;
-    dcfPrice = (baseDist * (1 + g)) / (ke - g);
-    dcfNote = `Modelo de desconto perpétuo conservador (Ke ${formatNumber(cleanDcfDiscountPct, 1)}% · g ${formatNumber(cleanDcfGrowthPct, 1)}%)`;
-    assumptions.push(
-      `FCD utiliza taxa de desconto de ${formatNumber(cleanDcfDiscountPct, 1)}% e crescimento perpétuo de ${formatNumber(cleanDcfGrowthPct, 1)}%.`
-    );
+  if (isEquity && isFiniteNum(asset.lpa) && asset.lpa > 0 &&
+      isFiniteNum(asset.payout) && asset.payout > 0 && asset.payout <= 100 && ke > g) {
+    const estimatedDividend = asset.lpa * asset.payout / 100;
+    const result = estimatedDividend * (1 + g) / (ke - g);
+    if (Number.isFinite(result) && result > 0) {
+      gordonPrice = result;
+      gordonNote = 'Gordon: dividendo estimado pelo LPA × payout informado, com crescimento perpétuo constante.';
+      assumptions.push(`Gordon: payout ${formatNumber(asset.payout, 1)}%, Ke ${formatNumber(cleanDcfDiscountPct, 1)}% e g ${formatNumber(cleanDcfGrowthPct, 1)}% a.a.; sensível às premissas.`);
+    }
   }
 
   let fiiPatrimonialPrice: number | null = null;
@@ -355,24 +357,17 @@ export function evaluateAssetValuation(
     );
   }
 
-  const candidates: number[] = [];
-  if (isFiiLike) {
-    if (fiiPatrimonialPrice !== null && fiiPatrimonialPrice > 0) candidates.push(fiiPatrimonialPrice);
-    if (bazinCeilingPrice !== null && bazinCeilingPrice > 0) candidates.push(bazinCeilingPrice);
-  } else {
-    if (grahamPrice !== null && grahamPrice > 0) candidates.push(grahamPrice);
-    if (bazinCeilingPrice !== null && bazinCeilingPrice > 0) candidates.push(bazinCeilingPrice);
-    if (dcfPrice !== null && dcfPrice > 0) candidates.push(dcfPrice);
-  }
-
-  const fairPrice =
-    candidates.length > 0
-      ? candidates.reduce((acc, v) => acc + v, 0) / candidates.length
-      : null;
+  // Use an explicitly named reference; accounting book value is not intrinsic value.
+  const referenceMethod = bazinCeilingPrice !== null ? 'Bazin'
+    : grahamPrice !== null ? 'Graham'
+    : gordonPrice !== null ? 'Gordon' : null;
+  const fairPrice = bazinCeilingPrice ?? grahamPrice ?? gordonPrice;
+  if (referenceMethod) assumptions.push(`Referência selecionada: ${referenceMethod}. Prioridade ao preço-teto por renda; Graham e Gordon são alternativas quando não há dividendo sustentável informado. Não é média de métodos.`);
+  if (isFiiLike) limitations.push('Valor patrimonial por cota é referência contábil complementar; não equivale a valor justo nem substitui a análise de renda e risco.');
 
   const margin = cleanSafetyPct / 100;
   const opportunityPrice = fairPrice !== null ? fairPrice * (1 - margin) : null;
-  const maxAcceptablePrice = fairPrice !== null ? fairPrice * 1.05 : null;
+  const maxAcceptablePrice = fairPrice;
   const upsidePct =
     fairPrice !== null && assetPrice > 0
       ? ((fairPrice - assetPrice) / assetPrice) * 100
@@ -407,6 +402,9 @@ export function evaluateAssetValuation(
     bazinNote,
     dcfPrice,
     dcfNote,
+    gordonPrice,
+    gordonNote,
+    referenceMethod,
     fiiPatrimonialPrice,
     fairPrice,
     opportunityPrice,
