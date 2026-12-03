@@ -37,6 +37,25 @@ try{
  assert.equal((await api(path,a.token,'PUT',{state:winner.state,version:1})).status,409);
  assert.deepEqual((await api(path,a.token)).data.state,winner.state);
  assert.equal((await api(path,b.token)).data.state.profile.name,'Conta B');
+ const purchase={id:'qa-buy',ticker:'ITSA4',type:'compra',quantity:100,unitPrice:10,costs:0,date:'2026-01-01'};
+ const corporateActions=[
+  {id:'qa-split',ticker:'ITSA4',type:'desdobramento',date:'2026-02-01',numerator:2,denominator:1},
+  {id:'qa-reverse',ticker:'ITSA4',type:'grupamento',date:'2026-03-01',numerator:1,denominator:2},
+  {id:'qa-bonus',ticker:'ITSA4',type:'bonificacao',date:'2026-04-01',quantity:10,declaredUnitCost:0},
+  {id:'qa-sub',ticker:'ITSA4',type:'subscricao',date:'2026-05-01',quantity:10,unitPrice:8,costs:0},
+  {id:'qa-amort',ticker:'ITSA4',type:'amortizacao',date:'2026-06-01',cashReceived:50}
+ ];
+ const corporateState={...winner.state,portfolioTransactions:[purchase],corporateActions};
+ assert.equal((await api(path,a.token,'PUT',{state:corporateState,version:2})).status,200);
+ const saved=await api(path,a.token);
+ assert.equal(saved.data.version,3);
+ assert.deepEqual(saved.data.state.corporateActions,corporateActions);
+ assert.deepEqual((await api(path,b.token)).data.state.corporateActions,[]);
+ assert.equal((await api(path,a.token,'PUT',{state:{...corporateState,corporateActions:[...corporateActions,corporateActions[0]]},version:3})).status,400);
+ assert.equal((await api(path,a.token,'PUT',{state:corporateState,version:2})).status,409);
+ assert.deepEqual((await api(path,a.token)).data.state.corporateActions,corporateActions);
+ console.log('Eventos corporativos: gravação e leitura PostgreSQL via API, isolamento, duplicidade e versão aprovados.');
+
  assert.equal((await api('/api/community/posts')).status,404);
  assert.equal((await api('/api/community/posts',a.token)).status,404);
  assert.equal((await api('/api/community/posts',a.token,'POST',{content:'Teste',group:'Iniciantes'})).status,404);
