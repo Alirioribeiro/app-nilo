@@ -18,6 +18,6 @@ export default defineConfig({
         user: process.env.SQL_ADMIN_USER ?? 'postgres',
         password: process.env.SQL_ADMIN_PASSWORD ?? '',
         database: process.env.SQL_DB_NAME ?? 'postgres',
-        ssl: useSsl ? { rejectUnauthorized: false } : false,
+        ssl: useSsl ? { rejectUnauthorized: true } : false,
       },
 });
