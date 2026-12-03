@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { decodeCsvBytes, previewStatement, filterNewImportRows, MAX_IMPORT_BYTES } from '../src/services/statementImport.ts';
 import { INITIAL_STATE } from '../src/data/initialState.ts';
 import type { Asset, PortfolioTransaction, ValuationSettings } from '../src/types/nilo.ts';
 import {
@@ -490,5 +491,52 @@ describe('CEO-007: formatação do comprometimento salarial', () => {
     assert.equal(formatSalaryCommitment(null), 'Indisponível');
     assert.equal(formatSalaryCommitment(NaN), 'Indisponível');
     assert.equal(formatSalaryCommitment(Infinity), 'Indisponível');
+  });
+});
+
+describe('CEO-009: extratos CSV locais', () => {
+  const header = 'data;descricao;valor;tipo;categoria\n';
+  const bytes = (body: string) => new TextEncoder().encode(header + body);
+  it('decodifica UTF-8 e UTF-16 LE/BE com BOM', () => {
+    const sample = 'Alimentação';
+    assert.equal(decodeCsvBytes(new TextEncoder().encode(sample)), sample);
+    for (const le of [true,false]) {
+      const raw = new Uint8Array(2 + sample.length * 2);
+      const view = new DataView(raw.buffer);
+      view.setUint16(0,0xfeff,le);
+      for(let i=0;i<sample.length;i++) view.setUint16(2+i*2,sample.charCodeAt(i),le);
+      assert.equal(decodeCsvBytes(raw),sample);
+    }
+    assert.equal(decodeCsvBytes(Uint8Array.from([0x61,0xe7,0xe3,0x6f]),'windows-1252'),'ação');
+  });
+  it('preserva reais e centavos, aspas e ponto e vírgula', () => {
+    const x = previewStatement(bytes('01/12/2026;"Mercado; ""bairro""";1.234,56;despesa;Alimentação\r\n2026-12-02;Aporte;100,01;aporte;Investimentos'));
+    assert.deepEqual(x.errors,[]);
+    assert.equal(x.rows.length,2);
+    assert.equal(x.rows[0].amount,1234.56);
+    assert.equal(x.rows[0].title,'Mercado; "bairro"');
+    assert.equal(x.rows[0].date,'2026-12-01');
+    assert.equal(x.rows[1].amount,100.01);
+    assert.equal(x.rows[1].type,'aporte');
+    assert.equal(x.rows[0].paid,true);
+  });
+  it('rejeita datas impossíveis, valores ambíguos ou negativos e transferências', () => {
+    const x = previewStatement(bytes('31/11/2026;A;5,00;receita;Outros\n01/12/2026;B;1.23;despesa;Outros\n01/12/2026;C;-5;despesa;Outros\n01/12/2026;D;5;transferencia;Outros\n01/12/2026;E;0;receita;Outros'));
+    assert.equal(x.rows.length,0);
+    assert.equal(x.errors.length,5);
+  });
+  it('reconhece duplicatas de arquivo, da carteira local e de confirmação repetida', () => {
+    const x = previewStatement(bytes('01/12/2026;Mercado;5,50;despesa;Alimentação\n2026-12-01; MERCADO ;5,5;despesa;Alimentação'));
+    assert.equal(x.rows.length,1);
+    assert.equal(x.duplicates,1);
+    const existing = [{...x.rows[0],id:'t1'}];
+    assert.equal(filterNewImportRows(x.rows,existing).accepted.length,0);
+    assert.equal(previewStatement(bytes('01/12/2026;Mercado;5,50;despesa;Alimentação'),existing).duplicates,1);
+  });
+  it('rejeita cabeçalhos incompatíveis, aspas inválidas e limites de importação', () => {
+    assert.throws(()=>previewStatement(new TextEncoder().encode('wrong;header')));
+    assert.throws(()=>previewStatement(bytes('01/12/2026;"A;1;receita;Outros')));
+    assert.throws(()=>previewStatement(new Uint8Array(MAX_IMPORT_BYTES+1)));
+    assert.throws(()=>previewStatement(bytes(Array.from({length:1001},()=> '01/12/2026;A;1;receita;Outros').join('\n'))));
   });
 });
