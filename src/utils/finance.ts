@@ -109,6 +109,8 @@ export function computePortfolioSummary(
   totalReturnPct: number;
   missingQuoteTickers: string[];
   realizedProfitLoss: number;
+  /** Resultado acumulado em reais, antes de impostos; estimado se faltar cotação. */
+  totalInvestmentResult: number;
   totalDividends: number;
   dividendsCurrentMonth: number;
   allocationByClass: { label: string; value: number; pct: number }[];
@@ -243,6 +245,7 @@ export function computePortfolioSummary(
     totalReturnPct,
     missingQuoteTickers: positions.filter(p => p.valuationEstimated).map(p => p.ticker),
     realizedProfitLoss,
+    totalInvestmentResult: totalProfitLoss + realizedProfitLoss + totalDividends,
     totalDividends,
     dividendsCurrentMonth,
     allocationByClass,
@@ -1039,7 +1042,7 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
     const maxPos = portfolio.positions[0];
     return {
       title: 'Leitura da Sua Carteira e Priorização de Aportes',
-      answer: `Seu patrimônio em carteira registrado está em ${formatBRL(portfolio.totalMarketValue)} (rentabilidade sobre custo de ${formatPercent(portfolio.totalReturnPct, true)}). ${maxPos ? `Maior posição atual: ${maxPos.ticker} (${formatNumber(maxPos.allocationPct, 1)}% da carteira). ` : ''}${top ? `No motor de pontuação configurável, ${top.asset.ticker} lidera atualmente com ${top.totalScore}/100 pontos (${top.valuation.verdict}).` : ''} ${ranking.reserveAlert ?? ''}`,
+      answer: `Seu patrimônio em carteira registrado está em ${formatBRL(portfolio.totalMarketValue)} (variação das posições abertas sobre custo de ${formatPercent(portfolio.totalReturnPct, true)}). ${maxPos ? `Maior posição atual: ${maxPos.ticker} (${formatNumber(maxPos.allocationPct, 1)}% da carteira). ` : ''}${top ? `No motor de pontuação configurável, ${top.asset.ticker} lidera atualmente com ${top.totalScore}/100 pontos (${top.valuation.verdict}).` : ''} ${ranking.reserveAlert ?? ''}`,
       disclaimer,
     };
   }
