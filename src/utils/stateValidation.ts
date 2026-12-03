@@ -1,5 +1,5 @@
 import type { NiloAppState } from '../types/nilo';
-import { validatePortfolioTransactions } from './finance.ts';
+import { replayPortfolioLedger } from './portfolioLedger.ts';
 import { INITIAL_STATE } from '../data/initialState.ts';
 type Check = (v: unknown) => boolean;
 const str: Check = v => typeof v === 'string';
@@ -34,6 +34,12 @@ const fields: Record<string, Check> = {
  goals:arr(shape({id:str,name:str,targetAmount:nonneg,currentAmount:nonneg,deadline:str,monthlyContribution:nonneg,isEmergencyReserve:optional(bool)})),
  otherAssets:arr(shape({id:str,name:str,category:str,estimatedValue:nonneg,updatedAt:str})),assets:arr(asset),
  portfolioTransactions:arr(shape({id:str,ticker:str,type:one('compra','venda'),quantity:positive,unitPrice:positive,costs:nonneg,date})),
+ corporateActions:optional(arr(v=>obj(v)&&shape({id:str,ticker:str,date})(v)&&(
+   (one('desdobramento','grupamento')(v.type)&&shape({numerator:positive,denominator:positive})(v))||
+   (v.type==='bonificacao'&&shape({quantity:positive,declaredUnitCost:nonneg})(v))||
+   (v.type==='subscricao'&&shape({quantity:positive,unitPrice:positive,costs:nonneg})(v))||
+   (v.type==='amortizacao'&&shape({cashReceived:positive})(v))
+ ))),
  dividends:arr(shape({id:str,ticker:str,amount:nonneg,date,kind:one('Dividendo','JCP','Rendimento FII')})),
  allocationTargets:optional(v=>obj(v)&&Object.entries(v).every(([k,p])=>/^[A-Z0-9]{1,20}$/.test(k)&&num(p)&&(p as number)>=0&&(p as number)<=100)&&(Object.keys(v).length===0||Math.abs(Object.values(v).reduce<number>((sum,p)=>sum+Number(p),0)-100)<1e-6)),
  favorites:arr(str),radar:arr(str),pausedTickers:arr(str),blockedAuthors:arr(str),
@@ -44,7 +50,7 @@ const fields: Record<string, Check> = {
 for (const [key, checks] of Object.entries(nested)) fields[key] = shape(checks,true);
 export function freshAccount(name='Investidor',email=''): NiloAppState {
  const s = structuredClone(INITIAL_STATE);
- return {...s,profile:{...s.profile,name,email,monthlyContributionGoal:0,lgpdConsentAccepted:false,lgpdConsentDate:undefined,lgpdConsentVersion:undefined},payslip:{...s.payslip,grossSalary:0,netSalary:0,discounts:0,benefits:0,otherIncome:0},budget:{...s.budget,overallLimit:0,categoryLimits:Object.fromEntries(categories.map(k=>[k,0])) as NiloAppState['budget']['categoryLimits']},transactions:[],goals:[],otherAssets:[],assets:[],posts:[],blockedAuthors:[],portfolioTransactions:[],dividends:[],favorites:[],radar:[],pausedTickers:[],allocationTargets:{},portfolioSnapshots:[],gamification:{...s.gamification,xp:0,coins:0,history:[]},notifications:[]};
+ return {...s,profile:{...s.profile,name,email,monthlyContributionGoal:0,lgpdConsentAccepted:false,lgpdConsentDate:undefined,lgpdConsentVersion:undefined},payslip:{...s.payslip,grossSalary:0,netSalary:0,discounts:0,benefits:0,otherIncome:0},budget:{...s.budget,overallLimit:0,categoryLimits:Object.fromEntries(categories.map(k=>[k,0])) as NiloAppState['budget']['categoryLimits']},transactions:[],goals:[],otherAssets:[],assets:[],posts:[],blockedAuthors:[],portfolioTransactions:[],corporateActions:[],dividends:[],favorites:[],radar:[],pausedTickers:[],allocationTargets:{},portfolioSnapshots:[],gamification:{...s.gamification,xp:0,coins:0,history:[]},notifications:[]};
 }
 export function validateState(v: unknown): NiloAppState | null {
  if (!obj(v) || !obj(v.profile) || !Array.isArray(v.assets)) return null;
@@ -53,6 +59,6 @@ export function validateState(v: unknown): NiloAppState | null {
  const result = {...base,...v} as NiloAppState;
  for (const key of Object.keys(nested)) Object.assign(result,{[key]:{...(base as unknown as Record<string,object>)[key],...(v[key] as object ?? {})}});
  result.budget.categoryLimits={...base.budget.categoryLimits,...result.budget.categoryLimits};
- if(!validatePortfolioTransactions(result.portfolioTransactions)) return null;
+ if(!replayPortfolioLedger(result.portfolioTransactions,result.corporateActions??[]).ok) return null;
  return result;
 }
