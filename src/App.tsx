@@ -273,8 +273,20 @@ function NiloAppShell() {
     syncInflightRef.current = true;
     try {
       if (forceFetch || meta.version === null || !meta.pending) {
+        const beforeFetch = stateRef.current;
+        const fetchGeneration = accountGenerationRef.current;
         const fetchRes = await fetchCloudState(uid);
-        if (activeUidRef.current !== uid) return;
+        if (activeUidRef.current !== uid || stateOwnerRef.current !== uid ||
+            accountGenerationRef.current !== fetchGeneration) return;
+        // Re-read local metadata and detect edits made while the network request was pending.
+        const latestMeta = loadSyncMeta(uid);
+        if (latestMeta.conflict) {
+          setSyncStatusMessage('Conflito: alterações locais preservadas.');
+          return;
+        }
+        meta = { ...latestMeta, pending: latestMeta.pending ||
+          !sameStateCanonical(beforeFetch, stateRef.current) };
+        if (meta.pending) saveSyncMeta(uid, meta);
         if (!fetchRes.ok || !fetchRes.data) {
           setSyncStatusMessage(
             fetchRes.reason === 'offline'
@@ -1075,18 +1087,23 @@ function NiloAppShell() {
       toast.error('Falha ao consultar versão atual da nuvem.');
       return;
     }
-    const putRes = await syncCloudState(stateRef.current, fetchRes.data.version, uid);
-    if (activeUidRef.current !== uid) return;
+    const snapshot = stateRef.current;
+    const generation = accountGenerationRef.current;
+    const putRes = await syncCloudState(snapshot, fetchRes.data.version, uid);
+    if (activeUidRef.current !== uid || stateOwnerRef.current !== uid ||
+        accountGenerationRef.current !== generation) return;
     if (putRes.ok && putRes.data) {
+      const stillDirty = !sameStateCanonical(stateRef.current, snapshot);
       const nextMeta: SyncMeta = {
         version: putRes.data.version,
-        pending: false,
+        pending: stillDirty,
         conflict: false,
         lastSyncedAt: putRes.data.updatedAt ?? new Date().toISOString(),
       };
       saveSyncMeta(activeUid, nextMeta);
       setSyncMeta(nextMeta);
       setSyncStatusMessage('Sincronizado.');
+      if (stillDirty) setSyncStatusMessage('Alterações pendentes.');
       toast.success('Versão local enviada para a nuvem.');
     } else {
       toast.error('Não foi possível enviar sua versão local.', putRes.message);
