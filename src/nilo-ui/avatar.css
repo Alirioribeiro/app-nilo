@@ -1,0 +1,27 @@
+/* Nilo image avatar: estático por padrão, sem animação contínua infinita. */
+.nilo-logo { object-fit: contain; border-radius: 50%; background: var(--color-petroleo); border: 1px solid var(--color-borda-sutil); flex-shrink: 0; }
+.nilo-avatar-portrait { position: relative; aspect-ratio: 1; flex-shrink: 0; display: grid; place-items: center; user-select: none; }
+.nilo-avatar-sm { width: 72px; }
+.nilo-avatar-md { width: 124px; max-width: 100%; }
+.nilo-avatar-lg { width: 160px; max-width: 100%; }
+.nilo-avatar-float, .nilo-avatar-breathe, .nilo-avatar-body { width: 100%; height: 100%; position: relative; transform-origin: 50% 85%; }
+.nilo-avatar-image, .nilo-avatar-layer { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.nilo-avatar-layer { right: auto; bottom: auto; }
+.nilo-avatar-alt { border-radius: 16px; }
+.nilo-avatar-unavailable { display: grid; height: 100%; place-items: center; color: var(--color-superficie-suave); font-size: .75rem; }
+.nilo-avatar-touch { display: inline-grid; place-items: center; border-radius: 18px; cursor: pointer; position: relative; z-index: 1; flex-shrink: 0; }
+.nilo-avatar-touch:focus-visible, .nilo-avatar-sparkle:focus-visible { outline: 2px solid var(--color-acao); outline-offset: 3px; }
+.nilo-avatar-touch-motion:active { transform: rotate(-4deg) scale(.97); transition: transform .18s ease; }
+.nilo-avatar-motion .nilo-avatar-celebrate { animation: nilo-avatar-jump .75s ease-in-out 1; }
+.nilo-avatar-preview.nilo-avatar-motion .nilo-avatar-body { animation: nilo-avatar-jump .75s ease-in-out 1; }
+.nilo-avatar-studio { position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; isolation: isolate; border: 1px solid var(--color-borda-sutil); background: var(--color-petroleo); border-radius: 20px; }
+.nilo-avatar-scenario { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.nilo-avatar-equipped { position: absolute; bottom: 8px; left: 8px; display: flex; flex-direction: column; gap: 4px; z-index: 2; }
+.nilo-avatar-equipped > span { width: 30px; height: 30px; border: 1px solid var(--color-borda-sutil); border-radius: 8px; background: var(--color-petroleo); overflow: hidden; }
+.nilo-item-thumbnail { width: 100%; height: 100%; object-fit: contain; }
+.nilo-avatar-sparkle { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; border-radius: 50%; background: var(--color-turquesa); color: var(--color-superficie); display: grid; place-items: center; z-index: 2; }
+.nilo-avatar-pending { position: absolute; bottom: 4px; right: 6px; font-size: 9px; color: var(--color-superficie-suave); background: var(--color-petroleo); border-radius: 6px; padding: 2px 5px; z-index: 2; max-width: 70%; }
+@keyframes nilo-avatar-jump { 0%,100% { transform: translateY(0) rotate(0); } 38% { transform: translateY(-6px) rotate(-3deg) scale(1.03); } 70% { transform: translateY(0) rotate(2deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .nilo-avatar-motion *, .nilo-avatar-touch-motion:active { animation: none !important; transition: none !important; transform: none !important; filter: none !important; }
+}
