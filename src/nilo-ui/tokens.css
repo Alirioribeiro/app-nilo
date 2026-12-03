@@ -1,0 +1,74 @@
+/*
+ * Design System Nilo — Petroleum Gold (Tema Claro Único, Documento 02)
+ *
+ * Auditoria de Contraste WCAG 2.1 AA para Dourado (#C9A24A, L = 0.415):
+ * - #C9A24A sobre Superfície (#FFFFFF, L = 1.000)   => 2.26:1 (REPROVADO AA para texto; uso apenas como acento/borda/indicador)
+ * - #C9A24A sobre Fundo (#F5F7F8, L = 0.935)        => 2.12:1 (REPROVADO AA para texto; uso apenas decorativo)
+ * - #C9A24A sobre Petróleo (#03454F, L = 0.056)     => 4.32:1 (APROVADO AA texto grande >=18px/negrito >=14px e ícones >=3:1)
+ * - Texto (#0B2E33, L = 0.025) sobre #C9A24A        => 6.59:1 (APROVADO AA texto normal >=4.5:1)
+ * - Token acessível criado: --color-dourado-texto (#7D5E13, L = 0.135)
+ *   - #7D5E13 sobre #FFFFFF => 5.65:1 (APROVADO AA texto normal)
+ *   - #7D5E13 sobre #F5F7F8 => 5.30:1 (APROVADO AA texto normal)
+ *   - #7D5E13 sobre #E2EFEB => 4.82:1 (APROVADO AA texto normal)
+ */
+:root {
+  --color-petroleo: #03454F;
+  --color-petroleo-medio: #0E5A60;
+  --color-acao: #007E89;
+  --color-turquesa: #2A9D8F;
+  --color-fundo: #F5F7F8;
+  --color-superficie: #FFFFFF;
+  --color-superficie-suave: #E2EFEB;
+  --color-superficie-alt: #F3F9F7;
+  --color-texto: #0B2E33;
+  --color-texto-secundario: #5E7F82;
+  --color-divisor: #B9D6D1;
+  --color-borda-sutil: #B9D6D1;
+  --color-positivo: #1F8A70;
+  --color-negativo: #B84A4A;
+  --color-dourado: #C9A24A;
+  --color-dourado-texto: #7D5E13;
+
+  --nilo-tap: 44px;
+  --nilo-margin: 16px;
+  --nilo-radius: 16px;
+  --nilo-header-h: 56px;
+  --nilo-tabbar-h: 64px;
+}
+
+@theme {
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Tokens do Design System Nilo (Petroleum Gold) */
+  --color-petroleo: #03454F;
+  --color-petroleo-medio: #0E5A60;
+  --color-acao: #007E89;
+  --color-turquesa: #2A9D8F;
+  --color-fundo: #F5F7F8;
+  --color-superficie: #FFFFFF;
+  --color-superficie-suave: #E2EFEB;
+  --color-superficie-alt: #F3F9F7;
+  --color-texto: #0B2E33;
+  --color-texto-secundario: #5E7F82;
+  --color-divisor: #B9D6D1;
+  --color-borda-sutil: #B9D6D1;
+  --color-positivo: #1F8A70;
+  --color-negativo: #B84A4A;
+  --color-dourado: #C9A24A;
+  --color-dourado-texto: #7D5E13;
+
+  /* Aliases legados normalizados para o tema Petroleum Gold */
+  --color-header: #03454F;
+  --color-header-text: #FFFFFF;
+  --color-sheet: #F3F9F7;
+  --color-card: #E2EFEB;
+  --color-text: #0B2E33;
+  --color-muted: #5E7F82;
+  --color-accent: #007E89;
+  --color-accent-2: #03454F;
+  --color-positive: #1F8A70;
+  --color-negative: #B84A4A;
+  --color-divider: #B9D6D1;
+}
+
