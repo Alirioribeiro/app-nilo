@@ -322,7 +322,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       <TrendingDown size={14} className="text-dourado shrink-0" aria-hidden="true" />
                     )}
                     <span>
-                      {formatPercent(investedReturnPct, true, state.hideValues).replace(/^-/, '−')} acumulado
+                      {portfolio.positions.length > 0
+                        ? formatPercent(investedReturnPct, true, state.hideValues).replace(/^-/, '−') + ' nas posições abertas'
+                        : 'Sem posições abertas'}
                     </span>
                   </span>
                   <span className="text-[12px] text-superficie/80 nilo-numero">
