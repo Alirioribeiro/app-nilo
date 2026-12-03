@@ -37,18 +37,14 @@ try{
  assert.equal((await api(path,a.token,'PUT',{state:winner.state,version:1})).status,409);
  assert.deepEqual((await api(path,a.token)).data.state,winner.state);
  assert.equal((await api(path,b.token)).data.state.profile.name,'Conta B');
- const post=await api('/api/community/posts',a.token,'POST',{content:'Publicação de homologação',group:'Iniciantes'});assert.equal(post.status,201);
- const id=post.data.post.id; const like=`/api/community/posts/${id}/like`;
- const repeated=await Promise.all([api(like,b.token,'POST',{liked:true}),api(like,b.token,'POST',{liked:true})]);
- for(const r of repeated){assert.equal(r.status,200);assert.deepEqual(r.data,{likes:1,likedByMe:true});}
- assert.equal((await api('/api/community/posts',a.token)).data.posts.find((p:any)=>p.id===id).likedByMe,false);
- for(let i=0;i<2;i++)assert.deepEqual((await api(like,b.token,'POST',{liked:false})).data,{likes:0,likedByMe:false});
- await api(like,b.token,'POST',{liked:true});
+ assert.equal((await api('/api/community/posts')).status,404);
+ assert.equal((await api('/api/community/posts',a.token)).status,404);
+ assert.equal((await api('/api/community/posts',a.token,'POST',{content:'Teste',group:'Iniciantes'})).status,404);
+ assert.equal((await api('/api/community/posts/1/like',a.token,'POST',{liked:true})).status,404);
  assert.equal((await api(path,b.token,'DELETE')).status,200);
- assert.equal((await api('/api/community/posts',a.token)).data.posts.find((p:any)=>p.id===id).likes,0);
  assert.equal((await api(path,a.token,'DELETE')).status,200);
  assert.equal((await api(path,a.token)).status,401);
  assert.equal((await api(path,a.token,'PUT',{state:first,version:2})).status,401);
- assert.ok(!(await api('/api/community/posts')).data.posts.some((p:any)=>p.id===id));
- console.log('API: autenticação simulada, isolamento, backup inválido, conflito 409, curtidas e cascata aprovados.');
+ assert.equal((await api('/api/community/posts')).status,404);
+ console.log('API: autenticação simulada, isolamento, backup inválido, conflito 409, rotas sociais desativadas e exclusão de contas de teste aprovados.');
 }finally{await Promise.all([api(path,a.token,'DELETE'),api(path,b.token,'DELETE')]);}
