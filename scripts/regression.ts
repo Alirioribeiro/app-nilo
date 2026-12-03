@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { calculateTwr, calculateXirr } from '../src/utils/portfolioReturns.ts';
 import { test } from 'node:test';
 import { INITIAL_STATE } from '../src/data/initialState.ts';
 import { freshAccount, validateState } from '../src/utils/stateValidation.ts';
@@ -187,4 +188,31 @@ test('metas persistentes: conta nova, legado, backup e validação',()=>{
  assert.deepEqual(validateState({profile:a.profile,assets:[]})?.allocationTargets,{});
  for(const bad of [{ITSA4:90},{ITSA4:-5,CMIG4:105},{ITSA4:'100'},JSON.parse('{"__proto__":100}'),null,[]]) assert.equal(validateState({...a,allocationTargets:bad}),null);
  assert.deepEqual(validateState({...a,allocationTargets:{}})?.allocationTargets,{});
+});
+
+test('TWR: encadeamento de retornos, aportes e dados inválidos',()=>{
+ const close=(v:number|null,e:number)=>{assert.ok(v!==null);assert.ok(Math.abs(v-e)<1e-10);};
+ close(calculateTwr([{openingValue:1000,closingValueBeforeExternalFlow:1100}]),.1);
+ close(calculateTwr([{openingValue:1000,closingValueBeforeExternalFlow:1100},{openingValue:1600,closingValueBeforeExternalFlow:1760}]),.21);
+ close(calculateTwr([{openingValue:1000,closingValueBeforeExternalFlow:900},{openingValue:1400,closingValueBeforeExternalFlow:1400}]),-.1);
+ close(calculateTwr([{openingValue:1000,closingValueBeforeExternalFlow:0}]),-1);
+ assert.equal(calculateTwr([]),null);
+ assert.equal(calculateTwr([{openingValue:0,closingValueBeforeExternalFlow:100}]),null);
+ assert.equal(calculateTwr([{openingValue:100,closingValueBeforeExternalFlow:-1}]),null);
+ assert.equal(calculateTwr([{openingValue:100,closingValueBeforeExternalFlow:NaN}]),null);
+});
+test('XIRR ACT/365: lucro, perda, zero, fluxos simultâneos e ambiguidade',()=>{
+ const close=(v:number|null,e:number)=>{assert.ok(v!==null);assert.ok(Math.abs(v-e)<1e-10);};
+ const first={date:'2025-01-01',amount:-1000};
+ close(calculateXirr([first,{date:'2026-01-01',amount:1100}]),.1);
+ close(calculateXirr([first,{date:'2026-01-01',amount:900}]),-.1);
+ close(calculateXirr([first,{date:'2026-01-01',amount:1000}]),0);
+ close(calculateXirr([first,{date:'2025-07-01',amount:-500},{date:'2026-01-01',amount:1500}]),0);
+ close(calculateXirr([{date:'2026-01-01',amount:1100},{...first,amount:-400},{...first,amount:-600}]),.1);
+ assert.equal(calculateXirr([]),null);
+ assert.equal(calculateXirr([first,{date:'2026-01-01',amount:-100}]),null);
+ assert.equal(calculateXirr([first,{date:'2025-01-01',amount:1100}]),null);
+ assert.equal(calculateXirr([first,{date:'2025-02-30',amount:1100}]),null);
+ assert.equal(calculateXirr([first,{date:'2026-01-01',amount:NaN}]),null);
+ assert.equal(calculateXirr([first,{date:'2026-01-01',amount:2300},{date:'2027-01-01',amount:-1320}]),null);
 });
