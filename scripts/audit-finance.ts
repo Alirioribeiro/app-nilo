@@ -123,7 +123,8 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   };
 
   const zeroRes = computeMonthlyCashflow(zeroExpenseState, '2026-11');
-  assert.equal(zeroRes.totalIncomePlanned, 5000 + 800 + 1000 + 500);
+  assert.equal(zeroRes.totalIncomePlanned, 5000 + 1000 + 500);
+  assert.equal(zeroRes.totalIncomeRealized, 500, 'Holerite sem confirmação não é receita realizada');
   assert.equal(zeroRes.expensesPlanned, 0);
   assert.equal(zeroRes.salaryCommitmentPct, 0);
   assert.equal(zeroRes.emergencyMonths, 0, 'Com despesa 0 não pode inventar divisor=1 e inflar meses');
@@ -174,8 +175,8 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   approxEqual(normRes.salaryCommitmentPct, 50, 1e-6, 'Comprometimento salarial');
   // Reserva = 15000 / 2000 = 7.5 meses
   approxEqual(normRes.emergencyMonths, 7.5, 1e-6, 'Meses da reserva de emergência');
-  // Saldo projetado = 7300 - 3000 - 1200 = 3100
-  assert.equal(normRes.projectedBalance, 3100);
+  // Saldo projetado em dinheiro = 6500 - 3000 - 1200 = 2300
+  assert.equal(normRes.projectedBalance, 2300);
 }
 
 // 3. Valuation (Graham, Bazin, DCF, FIIs e exclusão de Bancos)
