@@ -68,6 +68,7 @@ export interface UserProfile {
   monthlyContributionGoal: number;
   lgpdConsentAccepted: boolean;
   lgpdConsentDate?: string;
+  lgpdConsentVersion?: string;
 }
 
 export interface PayslipData {
