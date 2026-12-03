@@ -23,6 +23,7 @@ import {
   calcBazinCeilingPrice,
   getRecurrenceOccurrenceDate,
   splitInstallmentsExactCents,
+  formatSalaryCommitment,
 } from '../src/utils/finance.ts';
 import { localRuleBasedEngine } from '../src/services/assistant.ts';
 import { generateDiagnosticReport } from '../src/services/logger.ts';
@@ -479,6 +480,15 @@ describe('7. Testes ALT-415 (Recorrência, Parcelamento em Centavos e Calculador
   });
 });
 
-
-
-
+describe('CEO-007: formatação do comprometimento salarial', () => {
+  it('preserva percentual válido, inclusive zero, e precisão solicitada', () => {
+    assert.equal(formatSalaryCommitment(0), '0,0%');
+    assert.equal(formatSalaryCommitment(25.5), '25,5%');
+    assert.equal(formatSalaryCommitment(25.5, 0), '26%');
+  });
+  it('não apresenta dados indisponíveis como zero', () => {
+    assert.equal(formatSalaryCommitment(null), 'Indisponível');
+    assert.equal(formatSalaryCommitment(NaN), 'Indisponível');
+    assert.equal(formatSalaryCommitment(Infinity), 'Indisponível');
+  });
+});
