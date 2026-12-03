@@ -333,7 +333,9 @@ describe('4. Testes de Regressão (Venda Acima do Saldo, Taxa Zero, Competência
     };
 
     const cashflowInCompetencia = computeMonthlyCashflow(testState, '2026-05');
-    assert.equal(cashflowInCompetencia.salaryExpected, 6000);
+    assert.equal(cashflowInCompetencia.salaryExpected, 5000, 'VA/VR não integra a receita prevista em dinheiro');
+    assert.equal(cashflowInCompetencia.totalIncomeRealized, 0, 'Salário sem confirmação não integra a receita recebida');
+    assert.equal(cashflowInCompetencia.salaryCommitmentPct, 40);
     assert.equal(
       cashflowInCompetencia.salaryCommitmentPct !== null &&
         cashflowInCompetencia.salaryCommitmentPct > 0,
