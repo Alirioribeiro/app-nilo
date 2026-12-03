@@ -1,3 +1,4 @@
+import { validateState } from './src/utils/stateValidation.ts';
 import 'dotenv/config';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -586,6 +587,13 @@ async function startServer() {
       }
 
       const serializedLength = Buffer.byteLength(JSON.stringify(parsedState.data), 'utf8');
+      // Apply the same full ledger validation as the client before any database write.
+      // Preserve the original payload so legacy states are not silently rewritten.
+      if (!validateState(parsedState.data)) {
+        res.status(400).json({ error: 'Estado ou histórico financeiro inconsistente.' });
+        return;
+      }
+
       if (serializedLength > 950_000) {
         res.status(413).json({ error: 'Tamanho do estado excede o limite permitido.' });
         return;
