@@ -246,7 +246,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
   const selectedAsset =
     state.assets.find((a) => a.ticker === selectedTicker) ?? state.assets[0];
   const selectedValuation = useMemo(
-    () => evaluateAssetValuation(selectedAsset, state.valuationSettings),
+    () => (selectedAsset ? evaluateAssetValuation(selectedAsset, state.valuationSettings) : null),
     [selectedAsset, state.valuationSettings]
   );
 
@@ -1679,7 +1679,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
             </div>
           )}
 
-          {fichaTab === 'valuation' && (
+          {fichaTab === 'valuation' && selectedAsset && selectedValuation && (
             <div className="space-y-4">
               <div className="rounded-[16px] bg-superficie border border-divisor p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <label className="text-xs font-semibold text-texto space-y-1">
