@@ -467,6 +467,8 @@ export function scoreAssetsForAporte(
   reserveAlert: string | null;
   candidates: AporteCandidateScore[];
   weightSum: number;
+  allocatedCash: number;
+  remainingCash: number;
 } {
   const cleanWeights: PrioritizationWeights = {
     quality: safeNonNeg(weights.quality, 0),
@@ -607,8 +609,8 @@ export function scoreAssetsForAporte(
       reasons.push(`Dividend Yield de ${formatNumber(asset.dy12m)}% em 12 meses.`);
     }
 
-    const suggestedShares = cleanCash >= asset.price ? Math.floor(cleanCash / asset.price) : 0;
-    const suggestedAmount = suggestedShares * asset.price;
+    const suggestedShares = 0;
+    const suggestedAmount = 0;
 
     return {
       asset,
@@ -629,8 +631,24 @@ export function scoreAssetsForAporte(
     };
   });
 
-  candidates.sort((a, b) => b.totalScore - a.totalScore);
-  return { reserveAlert, candidates, weightSum };
+  candidates.sort((a, b) => b.totalScore - a.totalScore || a.asset.ticker.localeCompare(b.asset.ticker));
+  // One budget for the entire simulation. Round costs upward to cents conservatively.
+  const budgetCents = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(cleanCash * 100 + 1e-8));
+  let remainingCents = budgetCents;
+  const allocatedTickers = new Set<string>();
+  for (const candidate of candidates) {
+    if (allocatedTickers.has(candidate.asset.ticker)) continue;
+    allocatedTickers.add(candidate.asset.ticker);
+    if (candidate.valuation.verdict !== 'Oportunidade' && candidate.valuation.verdict !== 'Faixa aceitável') continue;
+    if (candidate.currentAllocationPct >= 25) continue;
+    const unitCents = Math.ceil(candidate.asset.price * 100 - 1e-8);
+    if (!Number.isSafeInteger(unitCents) || unitCents < 1 || unitCents > remainingCents) continue;
+    candidate.suggestedShares = Math.floor(remainingCents / unitCents);
+    const costCents = candidate.suggestedShares * unitCents;
+    candidate.suggestedAmount = costCents / 100;
+    remainingCents -= costCents;
+  }
+  return { reserveAlert, candidates, weightSum, allocatedCash: (budgetCents - remainingCents) / 100, remainingCash: remainingCents / 100 };
 }
 
 export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string) {
