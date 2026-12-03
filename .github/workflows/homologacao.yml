@@ -66,3 +66,95 @@ jobs:
             /tmp/nilo-test-server.log
             /tmp/nilo-browser-failure.png
           if-no-files-found: ignore
+
+  dependency-audit:
+    name: Auditoria de dependências (npm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Auditar lockfile completo e dependências de produção
+        run: |
+          mkdir -p /tmp/nilo-audit
+          npm audit --package-lock-only --json > /tmp/nilo-audit/all.json || true
+          npm audit --package-lock-only --omit=dev --json > /tmp/nilo-audit/production.json || true
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          for (const scope of ['all', 'production']) {
+            const report = JSON.parse(readFileSync('/tmp/nilo-audit/' + scope + '.json', 'utf8'));
+            if (report.error || !report.metadata?.vulnerabilities) throw Error('Auditoria indisponível: ' + scope);
+            console.log(scope, JSON.stringify(report.metadata.vulnerabilities));
+            for (const [name, entry] of Object.entries(report.vulnerabilities ?? {})) {
+              console.log(JSON.stringify({ scope, name, severity: entry.severity, direct: entry.isDirect, fix: entry.fixAvailable }));
+            }
+            if (scope === 'production' && (report.metadata.vulnerabilities.high || report.metadata.vulnerabilities.critical)) process.exitCode = 1;
+          }
+          NODE
+      - name: Avaliar correção compatível sem força (somente candidato)
+        if: always()
+        run: |
+          cp package-lock.json /tmp/nilo-audit/original-lock.json
+          cp package.json /tmp/nilo-audit/original-package.json
+          npm audit fix --package-lock-only --ignore-scripts --no-fund --json > /tmp/nilo-audit/fix-result.json || true
+          npm audit --package-lock-only --omit=dev --json > /tmp/nilo-audit/candidate-production.json || true
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const read = (name) => JSON.parse(readFileSync(name, 'utf8'));
+          const original = read('/tmp/nilo-audit/original-lock.json');
+          const candidate = read('package-lock.json');
+          const before = read('/tmp/nilo-audit/production.json');
+          const after = read('/tmp/nilo-audit/candidate-production.json');
+          if (after.error || !after.metadata?.vulnerabilities) throw Error('Auditoria do candidato indisponível');
+          const changed = {};
+          const deleted = [];
+          for (const [key, value] of Object.entries(candidate.packages)) {
+            if (JSON.stringify(original.packages[key]) !== JSON.stringify(value)) changed[key] = value;
+          }
+          for (const key of Object.keys(original.packages)) {
+            if (!(key in candidate.packages)) deleted.push(key);
+          }
+          const sameManifest = JSON.stringify(read('package.json')) === JSON.stringify(read('/tmp/nilo-audit/original-package.json'));
+          console.log('NILO_CANDIDATE_RESULT ' + JSON.stringify({ sameManifest, before: before.metadata?.vulnerabilities, after: after.metadata.vulnerabilities, changedCount: Object.keys(changed).length, deletedCount: deleted.length }));
+          const patch = JSON.stringify({ changed, deleted });
+          if (patch.length < 50000) console.log('NILO_CANDIDATE_PATCH ' + patch);
+          NODE
+          cp package-lock.json /tmp/nilo-audit/candidate-lock.json
+          cp /tmp/nilo-audit/original-lock.json package-lock.json
+          cp /tmp/nilo-audit/original-package.json package.json
+      - name: Avaliar overrides específicos de segurança (candidato isolado)
+        if: always()
+        run: |
+          cp package.json /tmp/nilo-audit/override-original-package.json
+          cp package-lock.json /tmp/nilo-audit/override-original-lock.json
+          trap 'cp /tmp/nilo-audit/override-original-package.json package.json; cp /tmp/nilo-audit/override-original-lock.json package-lock.json' EXIT
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const p = JSON.parse(readFileSync('package.json','utf8'));
+          p.overrides = { ...p.overrides, '@firebase/firestore': { ...p.overrides?.['@firebase/firestore'], '@grpc/grpc-js': '1.14.7' }, '@capacitor/cli': { ...p.overrides?.['@capacitor/cli'], tar: '8.0.2' } };
+          writeFileSync('package.json', JSON.stringify(p,null,2)+'\n');
+          NODE
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm audit --package-lock-only --omit=dev --json > /tmp/nilo-audit/override-production.json || true
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync('/tmp/nilo-audit/override-production.json','utf8'));
+          if (report.error || !report.metadata?.vulnerabilities) throw Error('Auditoria do override indisponível');
+          console.log('NILO_OVERRIDE_RESULT '+JSON.stringify(report.metadata.vulnerabilities));
+          NODE
+          cp package.json /tmp/nilo-audit/override-candidate-package.json
+          cp package-lock.json /tmp/nilo-audit/override-candidate-lock.json
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+          npx --no-install cap --version
+      - name: Preservar resultados da auditoria
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auditoria-dependencias
+          path: /tmp/nilo-audit/*.json
+          if-no-files-found: error

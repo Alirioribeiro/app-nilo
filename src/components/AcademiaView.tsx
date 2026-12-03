@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -190,6 +190,13 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
   const [activeLesson, setActiveLesson] = useState<AcademyLesson | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [quizFeedback, setQuizFeedback] = useState<string>('');
+  const [quizReviewed, setQuizReviewed] = useState(false);
+  const lessonId = activeLesson?.id;
+  useEffect(() => {
+    setQuizAnswers({});
+    setQuizFeedback('');
+    setQuizReviewed(false);
+  }, [lessonId]);
   const [academiaToolView, setAcademiaToolView] = useState<'glossario' | 'estudos' | null>(null);
   const [glossaryQuery, setGlossaryQuery] = useState('');
   const [studiesFilter, setStudiesFilter] = useState<'favoritas' | 'concluidas'>('favoritas');
@@ -237,6 +244,12 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
   };
 
   const handleQuizSubmit = (lesson: AcademyLesson) => {
+    if (!lesson.quiz.length || lesson.quiz.some(q => quizAnswers[q.id] === undefined)) {
+      setQuizFeedback('Responda todas as perguntas antes de validar.');
+      setQuizReviewed(false);
+      return;
+    }
+    setQuizReviewed(true);
     const allCorrect = lesson.quiz.every(
       (q) => quizAnswers[q.id] === q.correctIndex
     );
@@ -1213,15 +1226,18 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
                             type="radio"
                             name={q.id}
                             checked={quizAnswers[q.id] === idx}
-                            onChange={() =>
-                              setQuizAnswers({ ...quizAnswers, [q.id]: idx })
-                            }
+                            onChange={() => {
+                              setQuizAnswers(prev => ({ ...prev, [q.id]: idx }));
+                              setQuizFeedback('');
+                              setQuizReviewed(false);
+                            }}
                             className="w-4 h-4 accent-petroleo"
                           />
-                          <span>{opt}</span>
+                          <span className="min-w-0 break-words text-sm">{opt}</span>
                         </label>
                       ))}
                     </div>
+                    {quizReviewed && <p className="text-sm leading-relaxed text-texto" role="status"><strong>{quizAnswers[q.id] === q.correctIndex ? 'Resposta correta. ' : 'Revise a resposta. '}</strong>{q.explanation}</p>}
                   </div>
                 ))}
 

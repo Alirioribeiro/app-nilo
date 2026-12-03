@@ -7,6 +7,7 @@ import {
   getFirebaseAuthErrorMessage,
   isFirebaseConfigured,
   resendVerificationEmail,
+  refreshEmailVerification,
   sendPasswordReset,
   signInWithEmail,
   signInWithGoogle,
@@ -77,6 +78,7 @@ import type { MenuSubView } from './components/MenuView';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { ToastProvider, useToast } from './components/ui/Toast';
 import { initGlobalErrorLogging } from './services/logger';
+import { filterNewImportRows, type ImportRow } from './services/statementImport';
 
 const FinancasView = React.lazy(() =>
   import('./components/FinancasView').then((m) => ({ default: m.FinancasView }))
@@ -173,6 +175,11 @@ function NiloAppShell() {
   const syncMetaRef = useRef(syncMeta);
   syncMetaRef.current = syncMeta;
   const syncInflightRef = useRef(false);
+  const stateOwnerRef = useRef(activeUid);
+  const loadingUidRef = useRef<string | null>(null);
+  const accountGenerationRef = useRef(0);
+  const observedAuthUidRef = useRef<string | null>(null);
+  const discardUidRef = useRef<string | null>(null);
   const skipDirtyRef = useRef(true);
   const hasMountedRef = useRef(false);
 
@@ -194,9 +201,10 @@ function NiloAppShell() {
         }
       }
 
-      if (!hasStoredUserState(activeUidRef.current)) {
-        const idbState = await readUserStateFromIndexedDB(activeUidRef.current);
-        if (!cancelled && idbState) {
+      const storedUid = activeUidRef.current;
+      if (!hasStoredUserState(storedUid)) {
+        const idbState = await readUserStateFromIndexedDB(storedUid);
+        if (!cancelled && idbState && activeUidRef.current === storedUid) {
           skipDirtyRef.current = true;
           setState({ ...idbState, theme: 'light' });
         }
@@ -227,9 +235,17 @@ function NiloAppShell() {
       !CLOUD_ENABLED ||
       !isFirebaseConfigured ||
       !session ||
+      session.uid !== uid ||
+      activeUidRef.current !== uid ||
+      stateOwnerRef.current !== uid ||
+      loadingUidRef.current === uid ||
       session.provider === 'demo' ||
       uid === GUEST_UID
     ) {
+      return;
+    }
+    if (session.emailVerified === false) {
+      setSyncStatusMessage('Verifique seu e-mail antes de acessar a nuvem.');
       return;
     }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -247,7 +263,7 @@ function NiloAppShell() {
     syncInflightRef.current = true;
     try {
       if (forceFetch || meta.version === null || !meta.pending) {
-        const fetchRes = await fetchCloudState();
+        const fetchRes = await fetchCloudState(uid);
         if (activeUidRef.current !== uid) return;
         if (!fetchRes.ok || !fetchRes.data) {
           setSyncStatusMessage(
@@ -313,7 +329,7 @@ function NiloAppShell() {
 
       setSyncStatusMessage('Sincronizando...');
       const snapshot = stateRef.current;
-      const putRes = await syncCloudState(snapshot, meta.version ?? 0);
+      const putRes = await syncCloudState(snapshot, meta.version ?? 0, uid);
       if (activeUidRef.current !== uid) return;
 
       if (putRes.ok && putRes.data) {
@@ -368,14 +384,39 @@ function NiloAppShell() {
     if (!isFirebaseConfigured) return;
 
     const unsubscribe = subscribeAuthChanges((fbUser) => {
+      // Token refresh for the same account must not reload or overwrite its current state.
+      if (fbUser && observedAuthUidRef.current === fbUser.uid && authSessionRef.current?.uid === fbUser.uid) {
+        const previous = authSessionRef.current;
+        const updated = { ...previous, emailVerified: fbUser.emailVerified };
+        authSessionRef.current = updated;
+        saveAuthSession(updated);
+        setAuthSession(updated);
+        if (previous.emailVerified !== true && fbUser.emailVerified) {
+          void runCloudSync(fbUser.uid, true);
+        }
+        return;
+      }
+      observedAuthUidRef.current = fbUser?.uid ?? null;
+      const previousUid = stateOwnerRef.current;
+      const nextUid = fbUser?.uid ?? GUEST_UID;
+      if (previousUid !== nextUid && loadingUidRef.current !== previousUid && discardUidRef.current !== previousUid) {
+        // Preserve the last rendered edits before the debounced save is cancelled by navigation.
+        saveUserState(previousUid, stateRef.current);
+      }
+      const generation = ++accountGenerationRef.current;
       if (!fbUser) {
+        loadingUidRef.current = null;
         const prevSession = authSessionRef.current;
         if (prevSession && prevSession.provider !== 'demo') {
           clearAuthSession();
-          setAuthSession(null);
-          const guestState = loadUserState(GUEST_UID);
+          const guestState = { ...loadUserState(GUEST_UID), theme: 'light' as const };
+          activeUidRef.current = GUEST_UID;
+          authSessionRef.current = null;
+          stateOwnerRef.current = GUEST_UID;
+          stateRef.current = guestState;
           skipDirtyRef.current = true;
-          setState({ ...guestState, theme: 'light' });
+          setState(guestState);
+          setAuthSession(null);
           setSyncMeta({ version: null, pending: false, conflict: false, lastSyncedAt: null });
           setSyncStatusMessage('');
         }
@@ -395,28 +436,33 @@ function NiloAppShell() {
         emailVerified: fbUser.emailVerified,
         createdAt: fbUser.metadata.creationTime || new Date().toISOString(),
       };
-      saveAuthSession(nextSession);
-      setAuthSession(nextSession);
+      const hasLocal = hasStoredUserState(fbUser.uid);
+      const provisional = { ...(hasLocal ? loadUserState(fbUser.uid) : createFreshAccountState(nextSession.name, nextSession.email)), theme: 'light' as const };
+      // Switch ownership and state together, never show or persist another account's snapshot.
+      loadingUidRef.current = fbUser.uid;
       authSessionRef.current = nextSession;
       activeUidRef.current = fbUser.uid;
+      stateOwnerRef.current = fbUser.uid;
+      stateRef.current = provisional;
+      skipDirtyRef.current = true;
+      setState(provisional);
+      saveAuthSession(nextSession);
+      setAuthSession(nextSession);
 
       const storedMeta = loadSyncMeta(fbUser.uid);
       setSyncMeta(storedMeta);
       syncMetaRef.current = storedMeta;
 
       void (async () => {
-        let candidate: NiloAppState;
-        if (hasStoredUserState(fbUser.uid)) {
-          candidate = loadUserState(fbUser.uid);
-        } else {
-          const fromIdb = await readUserStateFromIndexedDB(fbUser.uid);
-          candidate = fromIdb ?? createFreshAccountState(nextSession.name, nextSession.email);
-        }
+        const candidate = hasLocal ? provisional : (await readUserStateFromIndexedDB(fbUser.uid)) ?? provisional;
 
-        if (activeUidRef.current !== fbUser.uid) return;
+        if (accountGenerationRef.current !== generation || activeUidRef.current !== fbUser.uid) return;
+        loadingUidRef.current = null;
         skipDirtyRef.current = true;
-        setState({ ...candidate, theme: 'light' });
-        saveUserState(fbUser.uid, { ...candidate, theme: 'light' });
+        const accountState = { ...candidate, theme: 'light' as const };
+        stateRef.current = accountState;
+        setState(accountState);
+        saveUserState(fbUser.uid, accountState);
         setSyncStatusMessage(
           storedMeta.conflict ? 'Conflito: alterações locais preservadas.' : ''
         );
@@ -430,11 +476,12 @@ function NiloAppShell() {
   // Persistência local (localStorage + IndexedDB) e agendamento de sync em nuvem
   useEffect(() => {
     const uid = activeUid;
+    if (stateOwnerRef.current !== uid || activeUidRef.current !== uid || loadingUidRef.current === uid) return;
     const isInitialMount = !hasMountedRef.current;
     hasMountedRef.current = true;
 
     const timer = window.setTimeout(() => {
-      saveUserState(uid, state);
+      if (activeUidRef.current === uid && stateOwnerRef.current === uid && loadingUidRef.current !== uid && discardUidRef.current !== uid) saveUserState(uid, state);
     }, 300);
 
     if (skipDirtyRef.current) {
@@ -467,21 +514,27 @@ function NiloAppShell() {
   // Flush imediato ao ocultar/fechar página + retry automático ao voltar online
   useEffect(() => {
     const flushNow = () => {
-      saveUserState(activeUidRef.current, stateRef.current);
+      const uid = activeUidRef.current;
+      if (stateOwnerRef.current === uid && loadingUidRef.current !== uid && discardUidRef.current !== uid) saveUserState(uid, stateRef.current);
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         flushNow();
+      } else {
+        void refreshEmailVerification().catch(() => {});
       }
     };
+    const handleFocus = () => { void refreshEmailVerification().catch(() => {}); };
     const handleOnlineSync = () => {
-      if (loadSyncMeta(activeUidRef.current).pending) {
+      const meta = loadSyncMeta(activeUidRef.current);
+      void refreshEmailVerification().catch(() => {});
+      if (!meta.conflict && (meta.pending || meta.version === null)) {
         void runCloudSync(activeUidRef.current);
       }
     };
     const retryInterval = window.setInterval(() => {
       const meta = loadSyncMeta(activeUidRef.current);
-      if (meta.pending && !meta.conflict && navigator.onLine) {
+      if ((meta.pending || meta.version === null) && !meta.conflict && navigator.onLine && authSessionRef.current?.emailVerified !== false) {
         void runCloudSync(activeUidRef.current);
       }
     }, 5000);
@@ -489,11 +542,13 @@ function NiloAppShell() {
     window.addEventListener('pagehide', flushNow);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('online', handleOnlineSync);
+    window.addEventListener('focus', handleFocus);
     return () => {
       window.clearInterval(retryInterval);
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnlineSync);
+      window.removeEventListener('focus', handleFocus);
     };
   }, [runCloudSync]);
 
@@ -718,6 +773,20 @@ function NiloAppShell() {
       ...prev,
       transactions: [{ ...tx, id: `tx_${Date.now()}` }, ...prev.transactions],
     }));
+  };
+
+  const handleImportTransactions = (rows: ImportRow[]) => {
+    const uid = activeUid;
+    const generation = accountGenerationRef.current;
+    if (activeUidRef.current !== uid || stateOwnerRef.current !== uid || loadingUidRef.current === uid) return;
+    // Allocate stable, unique IDs before React invokes the pure updater.
+    const candidates = rows.map(row => ({...row, id: 'tx_import_' + globalThis.crypto.randomUUID()}));
+    setState(prev => {
+      if (activeUidRef.current !== uid || stateOwnerRef.current !== uid || accountGenerationRef.current !== generation || loadingUidRef.current === uid) return prev;
+      const accepted = filterNewImportRows(candidates, prev.transactions).accepted;
+      const keys = new Set(accepted);
+      return {...prev, transactions: [...candidates.filter(row => keys.has(row)), ...prev.transactions]};
+    });
   };
 
   const handleUpdateTransaction = (tx: Transaction) => {
@@ -950,7 +1019,9 @@ function NiloAppShell() {
 
   const handleRestoreCloudVersion = async () => {
     if (!isRealFirebaseUser) return;
-    const res = await fetchCloudState();
+    const uid = activeUid;
+    const res = await fetchCloudState(uid);
+    if (activeUidRef.current !== uid) return;
     if (!res.ok || !res.data) {
       setSyncStatusMessage('Não foi possível restaurar. Dados locais preservados.');
       throw new Error(res.message);
@@ -982,12 +1053,15 @@ function NiloAppShell() {
 
   const handleKeepLocalOnConflict = async () => {
     if (!isRealFirebaseUser) return;
-    const fetchRes = await fetchCloudState();
+    const uid = activeUid;
+    const fetchRes = await fetchCloudState(uid);
+    if (activeUidRef.current !== uid) return;
     if (!fetchRes.ok || !fetchRes.data) {
       toast.error('Falha ao consultar versão atual da nuvem.');
       return;
     }
-    const putRes = await syncCloudState(stateRef.current, fetchRes.data.version);
+    const putRes = await syncCloudState(stateRef.current, fetchRes.data.version, uid);
+    if (activeUidRef.current !== uid) return;
     if (putRes.ok && putRes.data) {
       const nextMeta: SyncMeta = {
         version: putRes.data.version,
@@ -1020,14 +1094,25 @@ function NiloAppShell() {
   const handleDeleteAllAccountData = async (): Promise<boolean> => {
     setAuthError('');
     if (isRealFirebaseUser && CLOUD_ENABLED) {
-      const delRes = await deleteCloudState();
+      const uid = activeUid;
+      const delRes = await deleteCloudState(uid);
+      if (activeUidRef.current !== uid && activeUidRef.current !== GUEST_UID) {
+        if (delRes.ok) clearUserState(uid);
+        return delRes.ok;
+      }
       if (!delRes.ok) {
         setAuthError(delRes.message);
         return false;
       }
-      clearUserState(activeUid);
+      discardUidRef.current = uid;
+      clearUserState(uid);
       clearAuthSession();
       await signOutFirebase().catch(() => {});
+      clearUserState(uid);
+      discardUidRef.current = null;
+      activeUidRef.current = GUEST_UID;
+      stateOwnerRef.current = GUEST_UID;
+      authSessionRef.current = null;
       setAuthSession(null);
       skipDirtyRef.current = true;
       setState(INITIAL_STATE);
@@ -1394,11 +1479,13 @@ function NiloAppShell() {
           >
             {activeTab === 'financas' && (
               <FinancasView
+                key={activeUid}
                 state={state}
                 subTab={financasSubTab}
                 onChangeSubTab={setFinancasSubTab}
                 onSavePayslip={handleSavePayslip}
                 onAddTransaction={handleAddTransaction}
+                onImportTransactions={handleImportTransactions}
                 onUpdateTransaction={handleUpdateTransaction}
                 onDeleteTransaction={handleDeleteTransaction}
                 onRestoreTransaction={handleRestoreTransaction}

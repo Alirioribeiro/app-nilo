@@ -83,6 +83,37 @@ async function verifyAvatarAndNav() {
     await nav.getByRole('button', { name: 'Início', exact: true }).click();
     await photo.waitFor();
     console.log('Avatar e navegação Nilo 2.0 Signature validados no mobile.');
+
+    await nav.getByRole('button', { name: 'Finanças', exact: true }).click();
+    await p.getByRole('tab', { name: 'Movimentações', exact: true }).click();
+    const input = p.getByLabel('Selecionar arquivo CSV');
+    const file = {name:'extrato-teste.csv',mimeType:'text/csv',buffer:Buffer.from('data;descricao;valor;tipo;categoria\n01/12/2026;Mercado QA CEO-009;35,90;despesa;Alimentação')};
+    const imported = () => p.evaluate(async () => {
+      const { loadUserState, GUEST_UID } = await import('/src/services/storage.ts');
+      return loadUserState(GUEST_UID).transactions.filter(tx => tx.title === 'Mercado QA CEO-009');
+    });
+    await input.setInputFiles(file);
+    await p.getByText('1 novos • 0 possíveis duplicados excluídos • 0 inválidos',{exact:true}).waitFor();
+    const confirm = p.getByRole('button',{name:'Confirmar importação de 1 registros',exact:true});
+    assert.equal(await confirm.isEnabled(),false);
+    assert.equal((await imported()).length,0);
+    await p.getByRole('checkbox',{name:'Revisei os lançamentos, tipos e categorias.'}).check();
+    await confirm.click();
+    // Poll the actual persisted snapshot, not an async predicate that can be
+    // treated as a truthy Promise before the debounced write completes.
+    await p.waitForFunction(() => {
+      const raw = localStorage.getItem('nilo_user_state_v1_guest_offline');
+      if (!raw) return false;
+      const rows = JSON.parse(raw).transactions.filter(tx => tx.title === 'Mercado QA CEO-009');
+      return rows.length === 1 && rows[0].amount === 35.9;
+    });
+    assert.equal((await imported()).length,1);
+    await input.setInputFiles(file);
+    await p.getByText('0 novos • 1 possíveis duplicados excluídos • 0 inválidos',{exact:true}).waitFor();
+    assert.equal(await p.getByRole('button',{name:'Confirmar importação de 0 registros',exact:true}).isEnabled(),false);
+    assert.equal((await imported()).length,1);
+    console.log('CSV CEO-009: prévia, confirmação explícita, persistência local e reimportação sem duplicação validadas.');
+
   } finally {
     await mobile.close();
   }
@@ -191,7 +222,12 @@ try {
   await page.getByRole('button', { name: 'Abrir perfil e privacidade', exact: true }).click();
   await page.getByRole('button', { name: 'Conta e Sincronização', exact: true }).click();
   await page.getByRole('button', { name: 'Entrar com Google', exact: true }).waitFor();
-  assert.equal((await get(a.token)).state, null);
+  // Account deletion invalidates its Firebase credential. A second account remains intact.
+  const deletedAccount = await fetch(base + '/api/me/state', {
+    headers: { Authorization: `Bearer ${a.token}` },
+  });
+  assert.equal(deletedAccount.status, 401);
+  assert.equal((await get(b.token)).state.hideValues, false);
 
   console.log(
     'Navegador: visitante, troca de contas, reenvio após HTTP 503, conflito, restauração e exclusão confirmada.'
