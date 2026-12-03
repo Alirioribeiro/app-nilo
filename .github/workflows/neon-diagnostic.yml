@@ -1,0 +1,27 @@
+name: Diagnóstico TLS Neon
+on:
+  push:
+    branches: [fix/nilo-estabilizacao-v3]
+    paths: ['.github/workflows/neon-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  neon-tls:
+    if: github.repository == 'Alirioribeiro/app-nilo' && github.ref == 'refs/heads/fix/nilo-estabilizacao-v3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verificar conexão Neon somente leitura
+        env:
+          DATABASE_URL: ${{ secrets.NEON_DIAGNOSTIC_URL }}
+          NODE_ENV: production
+        run: |
+          test -n "$DATABASE_URL" || { echo 'Segredo NEON_DIAGNOSTIC_URL ausente'; exit 1; }
+          npx --no-install tsx scripts/check-neon-tls.ts
