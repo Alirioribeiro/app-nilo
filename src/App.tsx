@@ -7,6 +7,7 @@ import {
   getFirebaseAuthErrorMessage,
   isFirebaseConfigured,
   resendVerificationEmail,
+  refreshEmailVerification,
   sendPasswordReset,
   signInWithEmail,
   signInWithGoogle,
@@ -176,6 +177,7 @@ function NiloAppShell() {
   const stateOwnerRef = useRef(activeUid);
   const loadingUidRef = useRef<string | null>(null);
   const accountGenerationRef = useRef(0);
+  const observedAuthUidRef = useRef<string | null>(null);
   const discardUidRef = useRef<string | null>(null);
   const skipDirtyRef = useRef(true);
   const hasMountedRef = useRef(false);
@@ -239,6 +241,10 @@ function NiloAppShell() {
       session.provider === 'demo' ||
       uid === GUEST_UID
     ) {
+      return;
+    }
+    if (session.emailVerified === false) {
+      setSyncStatusMessage('Verifique seu e-mail antes de acessar a nuvem.');
       return;
     }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -377,6 +383,19 @@ function NiloAppShell() {
     if (!isFirebaseConfigured) return;
 
     const unsubscribe = subscribeAuthChanges((fbUser) => {
+      // Token refresh for the same account must not reload or overwrite its current state.
+      if (fbUser && observedAuthUidRef.current === fbUser.uid && authSessionRef.current?.uid === fbUser.uid) {
+        const previous = authSessionRef.current;
+        const updated = { ...previous, emailVerified: fbUser.emailVerified };
+        authSessionRef.current = updated;
+        saveAuthSession(updated);
+        setAuthSession(updated);
+        if (previous.emailVerified !== true && fbUser.emailVerified) {
+          void runCloudSync(fbUser.uid, true);
+        }
+        return;
+      }
+      observedAuthUidRef.current = fbUser?.uid ?? null;
       const previousUid = stateOwnerRef.current;
       const nextUid = fbUser?.uid ?? GUEST_UID;
       if (previousUid !== nextUid && loadingUidRef.current !== previousUid && discardUidRef.current !== previousUid) {
@@ -500,16 +519,21 @@ function NiloAppShell() {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         flushNow();
+      } else {
+        void refreshEmailVerification().catch(() => {});
       }
     };
+    const handleFocus = () => { void refreshEmailVerification().catch(() => {}); };
     const handleOnlineSync = () => {
-      if (loadSyncMeta(activeUidRef.current).pending) {
+      const meta = loadSyncMeta(activeUidRef.current);
+      void refreshEmailVerification().catch(() => {});
+      if (!meta.conflict && (meta.pending || meta.version === null)) {
         void runCloudSync(activeUidRef.current);
       }
     };
     const retryInterval = window.setInterval(() => {
       const meta = loadSyncMeta(activeUidRef.current);
-      if (meta.pending && !meta.conflict && navigator.onLine) {
+      if ((meta.pending || meta.version === null) && !meta.conflict && navigator.onLine && authSessionRef.current?.emailVerified !== false) {
         void runCloudSync(activeUidRef.current);
       }
     }, 5000);
@@ -517,11 +541,13 @@ function NiloAppShell() {
     window.addEventListener('pagehide', flushNow);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('online', handleOnlineSync);
+    window.addEventListener('focus', handleFocus);
     return () => {
       window.clearInterval(retryInterval);
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnlineSync);
+      window.removeEventListener('focus', handleFocus);
     };
   }, [runCloudSync]);
 
