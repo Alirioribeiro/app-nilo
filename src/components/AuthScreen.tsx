@@ -243,6 +243,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
+          {authUser && (
+            <label className="nilo-cartao flex items-start gap-2.5 px-4 py-3 text-xs cursor-pointer min-h-[44px]">
+              <input type="checkbox" checked={lgpdAccepted} onChange={(e) => onAcceptLgpd(e.target.checked)} className="w-5 h-5 mt-0.5 accent-petroleo shrink-0" />
+              <span>Concordo com o armazenamento dos meus registros financeiros conforme a Política de Privacidade do Nilo.</span>
+            </label>
+          )}
           {authUser ? (
             <div className="space-y-3">
               <div className="nilo-cartao p-4 space-y-2">
@@ -273,7 +279,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   </span>
                   <span className="inline-flex items-center gap-1 rounded-xl bg-superficie-suave border border-borda-sutil px-2.5 py-1 font-semibold">
                     <ShieldCheck className="w-3.5 h-3.5 text-acao" />
-                    LGPD Ativo
+                    {lgpdAccepted ? 'Aceite registrado' : 'Aceite pendente'}
                   </span>
                 </div>
 
