@@ -1682,7 +1682,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 </label>
                 <label className="text-xs font-semibold text-texto space-y-1">
                   <span>
-                    Taxa desconto FCD (%):{' '}
+                    Taxa desconto Gordon (%):{' '}
                     {formatNumber(state.valuationSettings.dcfDiscountRatePct, 1)}%
                   </span>
                   <input
@@ -1705,7 +1705,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <MiniStat label="Preço atual" value={formatBRL(selectedAsset.price)} />
                 <MiniStat
-                  label="Preço justo estimado"
+                  label={`Referência ${selectedValuation.referenceMethod ?? "indisponível"}`}
                   value={
                     selectedValuation.fairPrice ? formatBRL(selectedValuation.fairPrice) : '—'
                   }
@@ -1759,9 +1759,11 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   — {selectedValuation.bazinNote}
                 </p>
                 <p>
-                  <strong>FCD Conservador:</strong>{' '}
-                  {selectedValuation.dcfPrice ? formatBRL(selectedValuation.dcfPrice) : 'N/A'} —{' '}
-                  {selectedValuation.dcfNote}
+                  <strong>Gordon:</strong>{' '}
+                  {selectedValuation.gordonPrice ? formatBRL(selectedValuation.gordonPrice) : 'N/A'} —{' '}
+                  {selectedValuation.gordonNote}
+                </p>
+                <p><strong>FCD:</strong> {selectedValuation.dcfNote}
                 </p>
                 {selectedValuation.fiiPatrimonialPrice && (
                   <p>
