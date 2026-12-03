@@ -176,3 +176,15 @@ test('FCD acionista: perpetuidade constante e projeções explícitas',()=>{
  assert.equal(calcDiscountedEquityCashFlow([NaN],10,2),null);
  assert.equal(calcDiscountedEquityCashFlow([1],10,-100),null);
 });
+
+
+test('metas persistentes: conta nova, legado, backup e validação',()=>{
+ const a=freshAccount('Conta A','a@example.test');
+ const b=freshAccount('Conta B','b@example.test');
+ a.allocationTargets={ITSA4:40,CMIG4:60};
+ assert.deepEqual(b.allocationTargets,{});
+ assert.deepEqual(validateState(JSON.parse(JSON.stringify(a)))?.allocationTargets,a.allocationTargets);
+ assert.deepEqual(validateState({profile:a.profile,assets:[]})?.allocationTargets,{});
+ for(const bad of [{ITSA4:90},{ITSA4:-5,CMIG4:105},{ITSA4:'100'},JSON.parse('{"__proto__":100}'),null,[]]) assert.equal(validateState({...a,allocationTargets:bad}),null);
+ assert.deepEqual(validateState({...a,allocationTargets:{}})?.allocationTargets,{});
+});
