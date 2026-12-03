@@ -79,6 +79,8 @@ export interface PayslipData {
   benefits: number;
   otherIncome: number;
   payday: number; // day of month 1-31
+  salaryReceived?: boolean;
+  otherIncomeReceived?: boolean;
 }
 
 export interface Transaction {
