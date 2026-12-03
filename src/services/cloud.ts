@@ -385,14 +385,21 @@ export async function fetchSingleQuoteWithCache(ticker: string): Promise<{
   };
 }
 
-export async function fetchCloudState(): Promise<CloudResponse<CloudStatePayload>> {
+export async function fetchCloudState(expectedUid = auth?.currentUser?.uid ?? ''): Promise<CloudResponse<CloudStatePayload>> {
   if (!CLOUD_ENABLED) {
     return { ok: false, reason: 'disabled', message: 'Nuvem desativada neste ambiente' };
   }
   if (!isOnline()) {
     return { ok: false, reason: 'offline', message: 'Sem conexão' };
   }
-  const token = await getCurrentIdToken();
+  const user = auth?.currentUser;
+  if (!user || user.uid !== expectedUid) {
+    return { ok: false, reason: 'unauthenticated', message: 'Sessão alterada. Dados locais preservados.' };
+  }
+  const token = await user.getIdToken().catch(() => null);
+  if (auth?.currentUser !== user) {
+    return { ok: false, reason: 'unauthenticated', message: 'Sessão alterada. Dados locais preservados.' };
+  }
   if (!token) {
     return { ok: false, reason: 'unauthenticated', message: 'Faça login para sincronizar.' };
   }
@@ -416,6 +423,7 @@ export async function fetchCloudState(): Promise<CloudResponse<CloudStatePayload
       };
     }
     const data = (await res.json()) as CloudStatePayload;
+    if (auth?.currentUser !== user) return { ok: false, reason: 'unauthenticated', message: 'Sessão alterada.' };
     return {
       ok: true,
       reason: 'ok',
@@ -429,7 +437,8 @@ export async function fetchCloudState(): Promise<CloudResponse<CloudStatePayload
 
 export async function syncCloudState(
   state: NiloAppState,
-  version: number
+  version: number,
+  expectedUid = auth?.currentUser?.uid ?? ''
 ): Promise<CloudResponse<SyncPutResult>> {
   if (!CLOUD_ENABLED) {
     return { ok: false, reason: 'disabled', message: 'Nuvem desativada neste ambiente' };
@@ -437,7 +446,14 @@ export async function syncCloudState(
   if (!isOnline()) {
     return { ok: false, reason: 'offline', message: 'Sem conexão' };
   }
-  const token = await getCurrentIdToken();
+  const user = auth?.currentUser;
+  if (!user || user.uid !== expectedUid) {
+    return { ok: false, reason: 'unauthenticated', message: 'Sessão alterada. Dados locais preservados.' };
+  }
+  const token = await user.getIdToken().catch(() => null);
+  if (auth?.currentUser !== user) {
+    return { ok: false, reason: 'unauthenticated', message: 'Sessão alterada. Dados locais preservados.' };
+  }
   if (!token) {
     return { ok: false, reason: 'unauthenticated', message: 'Faça login para sincronizar.' };
   }
@@ -462,6 +478,8 @@ export async function syncCloudState(
       serverState?: Partial<NiloAppState> | null;
       error?: string;
     };
+
+    if (auth?.currentUser !== user) return { ok: false, reason: 'unauthenticated', message: 'Sessão alterada.' };
 
     if (res.status === 409) {
       return {
@@ -502,14 +520,21 @@ export async function syncCloudState(
   }
 }
 
-export async function deleteCloudState(): Promise<CloudResponse> {
+export async function deleteCloudState(expectedUid = auth?.currentUser?.uid ?? ''): Promise<CloudResponse> {
   if (!CLOUD_ENABLED) {
     return { ok: false, reason: 'disabled', message: 'Nuvem desativada neste ambiente' };
   }
   if (!isOnline()) {
     return { ok: false, reason: 'offline', message: 'Sem conexão' };
   }
-  const token = await getCurrentIdToken();
+  const user = auth?.currentUser;
+  if (!user || user.uid !== expectedUid) {
+    return { ok: false, reason: 'unauthenticated', message: 'Sessão alterada. Dados locais preservados.' };
+  }
+  const token = await user.getIdToken().catch(() => null);
+  if (auth?.currentUser !== user) {
+    return { ok: false, reason: 'unauthenticated', message: 'Sessão alterada. Dados locais preservados.' };
+  }
   if (!token) {
     return { ok: false, reason: 'unauthenticated', message: 'Sessão ausente para exclusão.' };
   }
