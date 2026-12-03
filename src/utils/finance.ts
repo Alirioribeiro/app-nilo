@@ -453,6 +453,7 @@ export interface AporteCandidateScore {
   suggestedAmount: number;
   projectedAllocationPct: number;
   targetAllocationPct: number | null;
+  missingIndicators: string[];
   reasons: string[];
   warnings: string[];
 }
@@ -514,40 +515,46 @@ export function scoreAssetsForAporte(
     const warnings: string[] = [];
 
     // 1. Quality (0-100) normalized by sector (explicit finite check so 0 or negative ROE/ROIC is penalized, never treated as missing)
-    let quality = 55;
+    const missingIndicators: string[] = [];
+    const known = (value: unknown, label: string): value is number => {
+      if (typeof value === 'number' && Number.isFinite(value)) return true;
+      missingIndicators.push(label);
+      return false;
+    };
+    let quality = 0;
     if (asset.assetClass === 'Ações' || asset.assetClass === 'Units') {
-      const roeScore = isFiniteNum(asset.roe)
+      const roeScore = known(asset.roe,'ROE')
         ? Math.min(100, Math.max(10, asset.roe <= 0 ? 10 : asset.roe * 4.2))
-        : 50;
+        : 0;
       const roicScore = asset.isBankOrInsurer
-        ? isFiniteNum(asset.basileiaIndex)
+        ? known(asset.basileiaIndex,'Basileia')
           ? Math.min(100, Math.max(15, asset.basileiaIndex * 5.5))
-          : 65
-        : isFiniteNum(asset.roic)
+          : 0
+        : known(asset.roic,'ROIC')
         ? Math.min(100, Math.max(10, asset.roic <= 0 ? 10 : asset.roic * 4.5))
-        : 50;
-      const marginScore = isFiniteNum(asset.netMargin)
+        : 0;
+      const marginScore = known(asset.netMargin,'Margem líquida')
         ? Math.min(100, Math.max(10, asset.netMargin <= 0 ? 10 : asset.netMargin * 3.5))
-        : 50;
+        : 0;
       quality = (roeScore + roicScore + marginScore) / 3;
       if ((isFiniteNum(asset.roe) && asset.roe <= 0) || (isFiniteNum(asset.lpa) && asset.lpa <= 0)) {
         warnings.push('Rentabilidade negativa ou nula nos indicadores recentes.');
       }
     } else if (asset.assetClass === 'FIIs' || asset.assetClass === 'FIAGROs') {
-      const vacPenalty = isFiniteNum(asset.vacancyFinancialPct)
+      const vacPenalty = known(asset.vacancyFinancialPct,'Vacância financeira')
         ? Math.max(0, asset.vacancyFinancialPct) * 3
-        : 0;
-      const liqBonus = isFiniteNum(asset.dailyLiquidityMi) && asset.dailyLiquidityMi > 2 ? 15 : 0;
-      const divBonus = isFiniteNum(asset.propertiesCount) && asset.propertiesCount >= 8 ? 15 : 5;
+        : 72;
+      const liqBonus = known(asset.dailyLiquidityMi,'Liquidez diária') && asset.dailyLiquidityMi > 2 ? 15 : 0;
+      const divBonus = known(asset.propertiesCount,'Quantidade de imóveis') ? (asset.propertiesCount >= 8 ? 15 : 5) : 0;
       quality = Math.min(100, Math.max(25, 72 + liqBonus + divBonus - vacPenalty));
     }
 
     // 2. Valuation (0-100)
-    let valuation = 50;
+    let valuation = 0;
     if (val.upsidePct !== null && Number.isFinite(val.upsidePct)) {
       valuation = Math.min(100, Math.max(10, 55 + val.upsidePct * 1.1));
-    } else if (isFiniteNum(asset.pvp) && asset.pvp > 0) {
-      valuation = Math.min(100, Math.max(15, 110 - asset.pvp * 35));
+    } else {
+      missingIndicators.push('Referência de valuation aplicável');
     }
 
     // 3. Portfolio Fit (0-100) — penalizes >20% concentration, rewards underweight
@@ -565,19 +572,20 @@ export function scoreAssetsForAporte(
     }
 
     // 4. Income & Growth (0-100)
-    const dyPart = isFiniteNum(asset.dy12m)
+    const dyPart = known(asset.dy12m,'Dividend Yield 12m')
       ? Math.min(100, Math.max(10, asset.dy12m <= 0 ? 15 : asset.dy12m * 8.5))
-      : 40;
-    const growthPart = isFiniteNum(asset.earningsGrowth5y)
+      : 0;
+    const growthPart = known(asset.earningsGrowth5y,'Crescimento de lucros 5 anos')
       ? Math.min(100, Math.max(15, 50 + asset.earningsGrowth5y * 2.5))
-      : 50;
+      : 0;
     const incomeGrowth = (dyPart + growthPart) / 2;
 
     // 5. Risk (0-100 — higher is safer)
-    let risk = 75;
+    let risk = 0;
     if ((asset.assetClass === 'Ações' || asset.assetClass === 'Units') && !asset.isBankOrInsurer) {
-      const debt = isFiniteNum(asset.netDebtToEbitda) ? asset.netDebtToEbitda : 1.5;
-      if (debt > 3.5) {
+      const debt = known(asset.netDebtToEbitda,'Dívida líquida/EBITDA') ? asset.netDebtToEbitda : null;
+      if (debt === null) { risk = 0; }
+      else if (debt > 3.5) {
         risk = 35;
         warnings.push(`Endividamento alto (Dív. Líq./EBITDA ${formatNumber(debt)}x).`);
       } else if (debt <= 1.5) {
@@ -586,12 +594,12 @@ export function scoreAssetsForAporte(
         risk = 68;
       }
     } else if (asset.isBankOrInsurer) {
-      risk = isFiniteNum(asset.basileiaIndex) && asset.basileiaIndex >= 14 ? 85 : 65;
+      risk = isFiniteNum(asset.basileiaIndex) ? (asset.basileiaIndex >= 14 ? 85 : 65) : 0;
     } else if (asset.assetClass === 'FIIs' || asset.assetClass === 'FIAGROs') {
-      const defaultRate = safeNonNeg(asset.defaultRatePct, 0);
-      const tenantConc = safeNonNeg(asset.topTenantSharePct, 15);
-      risk = Math.max(25, Math.min(95, 88 - defaultRate * 10 - Math.max(0, tenantConc - 20)));
-      if (tenantConc > 30) warnings.push(`Concentração relevante em inquilino (${tenantConc}%).`);
+      const defaultRate = known(asset.defaultRatePct,'Inadimplência') ? asset.defaultRatePct : null;
+      const tenantConc = known(asset.topTenantSharePct,'Concentração por inquilino') ? asset.topTenantSharePct : null;
+      risk = defaultRate === null || tenantConc === null ? 0 : Math.max(25, Math.min(95, 88 - Math.max(0,defaultRate) * 10 - Math.max(0, tenantConc - 20)));
+      if (tenantConc !== null && tenantConc > 30) warnings.push(`Concentração relevante em inquilino (${tenantConc}%).`);
     }
 
     const totalScore =
@@ -605,9 +613,10 @@ export function scoreAssetsForAporte(
         : (quality + valuation + portfolioFit + incomeGrowth + risk) / 5;
 
     const reasons: string[] = [];
+    if (missingIndicators.length) warnings.push('Dados insuficientes: '+missingIndicators.join(', ')+'. Distribuição suspensa até completar os indicadores aplicáveis.');
     if (val.verdict === 'Oportunidade') reasons.push('Negociado abaixo do preço de oportunidade.');
     else if (val.verdict === 'Faixa aceitável') reasons.push('Preço dentro da faixa aceitável estimada.');
-    if (quality >= 75) reasons.push('Indicadores de rentabilidade e eficiência sólidos no setor.');
+    if (quality >= 75 && missingIndicators.length === 0) reasons.push('Indicadores de rentabilidade e eficiência sólidos no setor.');
     if (currentAllocationPct < 10) reasons.push('Contribui para equilibrar a diversificação da carteira.');
     if (isFiniteNum(asset.dy12m) && asset.dy12m >= 7) {
       reasons.push(`Dividend Yield de ${formatNumber(asset.dy12m)}% em 12 meses.`);
@@ -632,6 +641,7 @@ export function scoreAssetsForAporte(
       suggestedAmount,
       projectedAllocationPct: currentAllocationPct,
       targetAllocationPct: null,
+      missingIndicators,
       reasons,
       warnings,
     };
@@ -659,7 +669,7 @@ export function scoreAssetsForAporte(
       }) : candidates;
   for (const candidate of targetOrder) {
     candidate.targetAllocationPct = allocationTargets && !targetError ? allocationTargets[candidate.asset.ticker] ?? 0 : null;
-    if (targetError) continue;
+    if (targetError || candidate.missingIndicators.length > 0) continue;
     if (allocatedTickers.has(candidate.asset.ticker)) continue;
     allocatedTickers.add(candidate.asset.ticker);
     if (candidate.valuation.verdict !== 'Oportunidade' && candidate.valuation.verdict !== 'Faixa aceitável') continue;
