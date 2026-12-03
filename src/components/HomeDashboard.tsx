@@ -322,7 +322,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       <TrendingDown size={14} className="text-dourado shrink-0" aria-hidden="true" />
                     )}
                     <span>
-                      {formatPercent(investedReturnPct, true, state.hideValues).replace(/^-/, '−')} acumulado
+                      {portfolio.missingQuoteTickers.length ? 'Variação estimada' : formatPercent(investedReturnPct, true, state.hideValues).replace(/^-/, '−') + ' sobre custo'}
                     </span>
                   </span>
                   <span className="text-[12px] text-superficie/80 nilo-numero">
