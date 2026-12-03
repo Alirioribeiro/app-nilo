@@ -183,7 +183,10 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
     'desconto' | 'oportunidade' | 'dy' | 'roe' | 'roic' | 'roce' | 'pvp' | 'crescimento'
   >('oportunidade');
 
-  const [availableCash, setAvailableCash] = useState(1200);
+  const [availableCash, setAvailableCash] = useState(0);
+  const [useAllocationTargets, setUseAllocationTargets] = useState(false);
+  const [allocationTargets, setAllocationTargets] = useState<Record<string, number>>({});
+  const [targetTicker, setTargetTicker] = useState('');
   const [calcTarget, setCalcTarget] = useState<CalculatorId>('juros_compostos');
   
   const [isSubmittingPtx, setIsSubmittingPtx] = useState(false);
@@ -300,7 +303,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
         state.prioritizationWeights,
         state.valuationSettings,
         availableCash,
-        cashflow.emergencyMonths
+        cashflow.emergencyMonths,
+        useAllocationTargets ? allocationTargets : undefined
       ),
     [
       state.assets,
@@ -310,6 +314,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
       state.valuationSettings,
       availableCash,
       cashflow.emergencyMonths,
+      useAllocationTargets,
+      allocationTargets,
     ]
   );
 
@@ -1922,6 +1928,31 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               </label>
             </div>
 
+            <section className="rounded-[16px] bg-superficie border border-divisor p-4 space-y-3">
+              <label className="flex items-center gap-3 min-h-[44px] text-sm font-semibold text-texto">
+                <input type="checkbox" checked={useAllocationTargets} onChange={e=>setUseAllocationTargets(e.target.checked)} />
+                Simular por metas de alocação
+              </label>
+              {useAllocationTargets && <>
+                <p className="text-xs text-texto-secundario">Escolha os ativos e seus pesos desejados. A soma deve ser 100%. A simulação não é salva e não executa operações.</p>
+                <div className="flex flex-wrap gap-2">
+                  <select aria-label="Ativo para adicionar à meta" value={targetTicker} onChange={e=>setTargetTicker(e.target.value)} className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-divisor bg-fundo px-3 text-sm">
+                    <option value="">Selecionar ativo</option>
+                    {[...new Set([...state.assets.map(a=>a.ticker),...portfolio.positions.map(p=>p.ticker)])].filter(t=>!(t in allocationTargets)).sort().map(t=><option key={t} value={t}>{t}</option>)}
+                  </select>
+                  <button type="button" disabled={!targetTicker || targetTicker in allocationTargets} onClick={()=>{if(targetTicker){setAllocationTargets(prev=>({...prev,[targetTicker]:0}));setTargetTicker('');}}} className="min-h-[44px] px-4 rounded-xl bg-petroleo text-white text-sm disabled:opacity-50">Adicionar</button>
+                </div>
+                {Object.entries(allocationTargets).map(([ticker,pct])=><div key={ticker} className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-2 flex-1 text-sm text-texto">{ticker}
+                    <input aria-label={'Meta de '+ticker+' em porcentagem'} type="number" min={0} max={100} step="0.01" value={pct} onChange={e=>setAllocationTargets(prev=>({...prev,[ticker]:Math.min(100,Math.max(0,Number(e.target.value)||0))}))} className="w-24 min-h-[44px] rounded-xl border border-divisor bg-fundo px-2"/>%
+                  </label>
+                  <button type="button" onClick={()=>setAllocationTargets(prev=>Object.fromEntries(Object.entries(prev).filter(([t])=>t!==ticker)))} className="min-h-[44px] px-3 text-sm text-negativo">Remover</button>
+                </div>)}
+                <p className="text-sm font-semibold">Soma: {formatNumber(Object.values(allocationTargets).reduce((sum,p)=>sum+p,0),2)}%</p>
+                {aporteResult.targetError && <p role="alert" className="text-sm text-negativo">{aporteResult.targetError}</p>}
+              </>}
+            </section>
+
             {aporteResult.reserveAlert && (
               <div className="rounded-[16px] bg-superficie-suave border border-dourado p-3.5 flex items-start gap-2.5 text-xs text-texto">
                 <AlertCircle size={18} className="text-dourado-texto shrink-0 mt-0.5" aria-hidden="true" />
@@ -1992,7 +2023,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                       </button>
                       <p className="text-xs text-texto-secundario">
                         {c.asset.sector} · {c.valuation.verdict} · Peso atual:{' '}
-                        {formatNumber(c.currentAllocationPct, 1)}% · Após simulação: {formatNumber(c.projectedAllocationPct, 1)}%
+                        {formatNumber(c.currentAllocationPct, 1)}% · Após simulação: {formatNumber(c.projectedAllocationPct, 1)}%{c.targetAllocationPct !== null ? ' · Meta: '+formatNumber(c.targetAllocationPct,1)+'%' : ''}
                       </p>
                     </div>
                   </div>
