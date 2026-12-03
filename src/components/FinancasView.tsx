@@ -44,6 +44,8 @@ import { AllocationDonut } from './Charts';
 import { AvatarPortrait } from './AvatarPortrait';
 import { useToast } from './ui/Toast';
 import { Dialog } from './ui/Dialog';
+import { StatementImport } from './StatementImport';
+import type { ImportRow } from '../services/statementImport';
 
 export type FinancasSubTab = 'visao' | 'holerite' | 'lancamentos' | 'orcamento' | 'metas';
 
@@ -136,6 +138,7 @@ interface FinancasViewProps {
   onChangeSubTab: (t: FinancasSubTab) => void;
   onSavePayslip: (p: PayslipData) => void;
   onAddTransaction: (tx: Omit<Transaction, 'id'>) => void;
+  onImportTransactions: (rows: ImportRow[]) => void;
   onUpdateTransaction: (tx: Transaction) => void;
   onDeleteTransaction: (id: string) => void;
   onRestoreTransaction?: (tx: Transaction) => void;
@@ -151,6 +154,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
   onChangeSubTab,
   onSavePayslip,
   onAddTransaction,
+  onImportTransactions,
   onUpdateTransaction,
   onDeleteTransaction,
   onRestoreTransaction,
@@ -1129,6 +1133,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
       {subTab === 'lancamentos' && (
         <div className="space-y-4">
           <MonthSelectorStrip />
+          <StatementImport transactions={state.transactions} hideValues={state.hideValues} onImport={onImportTransactions} />
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <form onSubmit={handleTxSubmit} className={`${cardSurface} space-y-3 h-fit`}>
