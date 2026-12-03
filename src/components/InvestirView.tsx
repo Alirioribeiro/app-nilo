@@ -1992,7 +1992,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                       </button>
                       <p className="text-xs text-texto-secundario">
                         {c.asset.sector} · {c.valuation.verdict} · Peso atual:{' '}
-                        {formatNumber(c.currentAllocationPct, 1)}%
+                        {formatNumber(c.currentAllocationPct, 1)}% · Após simulação: {formatNumber(c.projectedAllocationPct, 1)}%
                       </p>
                     </div>
                   </div>
@@ -2053,7 +2053,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               <p>Orçamento simulado: {formatBRL(availableCash,state.hideValues)}</p>
               <p>Total distribuído: {formatBRL(aporteResult.allocatedCash,state.hideValues)}</p>
               <p>Saldo não alocado: {formatBRL(aporteResult.remainingCash,state.hideValues)}</p>
-              <p className="text-xs text-texto-secundario">Distribuição sequencial por pontuação, em unidades inteiras, sem ordens automáticas. Custos operacionais não incluídos.</p>
+              <p className="text-xs text-texto-secundario">Distribuição sequencial por pontuação, em unidades inteiras. Limite conservador de 25% por ativo em carteira existente; carteira inicial exige atenção à diversificação. Custos operacionais não incluídos.</p>
             </div>
 
             <div className="rounded-[16px] bg-superficie border border-divisor p-4 text-xs text-texto">
