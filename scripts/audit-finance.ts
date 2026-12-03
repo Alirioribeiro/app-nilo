@@ -287,6 +287,17 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   assert.equal(result.candidates[0].suggestedAmount, 100);
   assert.equal(result.allocatedCash,100);
   assert.equal(result.remainingCash,5);
+  const missing = scoreAssetsForAporte([{...goodAsset,netDebtToEbitda:undefined,roe:undefined,roic:undefined}],[],[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,105,8);
+  assert.equal(missing.candidates[0].breakdown.risk,0);
+  assert.ok(missing.candidates[0].missingIndicators.includes('Dívida líquida/EBITDA'));
+  assert.ok(missing.candidates[0].missingIndicators.includes('ROE'));
+  assert.equal(missing.allocatedCash,0);
+  assert.equal(missing.remainingCash,105);
+  const bankMissing = scoreAssetsForAporte([{...goodAsset,isBankOrInsurer:true,basileiaIndex:undefined}],[],[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,105,8);
+  assert.equal(bankMissing.candidates[0].breakdown.risk,0);
+  assert.ok(bankMissing.candidates[0].missingIndicators.includes('Basileia'));
+  assert.equal(bankMissing.allocatedCash,0);
+
   assert.equal(result.candidates[1].suggestedShares,0);
   const multi = scoreAssetsForAporte([goodAsset,{...goodAsset,ticker:'OUTR3',price:3}],[],[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,105,8);
   assert.ok(multi.candidates.reduce((sum,c)=>sum+c.suggestedAmount,0)<=105);
