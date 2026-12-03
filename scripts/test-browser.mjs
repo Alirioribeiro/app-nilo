@@ -99,9 +99,13 @@ async function verifyAvatarAndNav() {
     assert.equal((await imported()).length,0);
     await p.getByRole('checkbox',{name:'Revisei os lançamentos, tipos e categorias.'}).check();
     await confirm.click();
-    await p.waitForFunction(async () => {
-      const { loadUserState, GUEST_UID } = await import('/src/services/storage.ts');
-      return loadUserState(GUEST_UID).transactions.some(tx => tx.title === 'Mercado QA CEO-009' && tx.amount === 35.9);
+    // Poll the actual persisted snapshot, not an async predicate that can be
+    // treated as a truthy Promise before the debounced write completes.
+    await p.waitForFunction(() => {
+      const raw = localStorage.getItem('nilo_user_state_v1_guest_offline');
+      if (!raw) return false;
+      const rows = JSON.parse(raw).transactions.filter(tx => tx.title === 'Mercado QA CEO-009');
+      return rows.length === 1 && rows[0].amount === 35.9;
     });
     assert.equal((await imported()).length,1);
     await input.setInputFiles(file);
