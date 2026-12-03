@@ -211,7 +211,7 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   assert.equal(val.dcfPrice, null, 'FCD sem fluxos não pode ser estimado');
   const expectedFair = 30;
   assert.equal(val.referenceMethod, 'Bazin');
-  assert.equal(val.maxAcceptablePrice, expectedFair);
+  approxEqual(val.maxAcceptablePrice!, expectedFair, 1e-9, 'Limite da referência sem acréscimo arbitrário');
   assert.equal(evaluateAssetValuation({...stockAsset,payout:undefined}, settings).gordonPrice,null);
   assert.equal(evaluateAssetValuation({...stockAsset,payout:125}, settings).gordonPrice,null);
   assert.equal(evaluateAssetValuation(stockAsset,{...settings,dcfGrowthRatePct:12}).gordonPrice,null);
