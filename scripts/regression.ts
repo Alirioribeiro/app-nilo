@@ -267,3 +267,24 @@ test('eventos corporativos: quantidade, custo, fluxo e idempotência',()=>{
  assert.equal(initial.quantity,100);
  assert.deepEqual(initial.appliedEventIds,[]);
 });
+
+import { replayPortfolioLedger, type TickerCorporateAction } from '../src/utils/portfolioLedger.ts';
+
+test('conciliação cronológica: compra, desdobramento, venda e amortização',()=>{
+ const purchase={...tx('compra',100,'2026-01-01'),id:'buy'};
+ const sale={...tx('venda',150,'2026-03-01'),id:'sale',unitPrice:6};
+ const split:TickerCorporateAction={id:'split-ledger',ticker:'ITSA4',date:'2026-02-01',type:'desdobramento',numerator:2,denominator:1};
+ const amortization:TickerCorporateAction={id:'amort-ledger',ticker:'ITSA4',date:'2026-04-01',type:'amortizacao',cashReceived:50};
+ const result=replayPortfolioLedger([sale,purchase],[amortization,split]);
+ assert.ok(result.ok);
+ const p=result.positions.get('ITSA4')!;
+ assert.equal(p.quantity,50);
+ assert.equal(p.costBasis,200);
+ assert.equal(p.realizedProfit,150);
+ assert.equal(p.amortizations,50);
+ assert.equal(replayPortfolioLedger([purchase,sale],[]).ok,false);
+ assert.equal(replayPortfolioLedger([purchase,sale],[split,split]).ok,false);
+ assert.equal(replayPortfolioLedger([purchase,sale],[{...split,date:sale.date}]).ok,false);
+ assert.equal(replayPortfolioLedger([],[split]).ok,false);
+ assert.equal(purchase.quantity,100);
+});
