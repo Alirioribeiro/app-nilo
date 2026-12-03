@@ -124,6 +124,33 @@ jobs:
           cp package-lock.json /tmp/nilo-audit/candidate-lock.json
           cp /tmp/nilo-audit/original-lock.json package-lock.json
           cp /tmp/nilo-audit/original-package.json package.json
+      - name: Avaliar overrides específicos de segurança (candidato isolado)
+        if: always()
+        run: |
+          cp package.json /tmp/nilo-audit/override-original-package.json
+          cp package-lock.json /tmp/nilo-audit/override-original-lock.json
+          trap 'cp /tmp/nilo-audit/override-original-package.json package.json; cp /tmp/nilo-audit/override-original-lock.json package-lock.json' EXIT
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const p = JSON.parse(readFileSync('package.json','utf8'));
+          p.overrides = { ...p.overrides, '@firebase/firestore': { ...p.overrides?.['@firebase/firestore'], '@grpc/grpc-js': '1.14.7' }, '@capacitor/cli': { ...p.overrides?.['@capacitor/cli'], tar: '8.0.2' } };
+          writeFileSync('package.json', JSON.stringify(p,null,2)+'\n');
+          NODE
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm audit --package-lock-only --omit=dev --json > /tmp/nilo-audit/override-production.json || true
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync('/tmp/nilo-audit/override-production.json','utf8'));
+          if (report.error || !report.metadata?.vulnerabilities) throw Error('Auditoria do override indisponível');
+          console.log('NILO_OVERRIDE_RESULT '+JSON.stringify(report.metadata.vulnerabilities));
+          NODE
+          cp package.json /tmp/nilo-audit/override-candidate-package.json
+          cp package-lock.json /tmp/nilo-audit/override-candidate-lock.json
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+          npx --no-install cap --version
       - name: Preservar resultados da auditoria
         if: always()
         uses: actions/upload-artifact@v4
