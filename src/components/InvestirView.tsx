@@ -622,7 +622,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
               )}
               <span>
                 {formatPercent(portfolio.totalReturnPct, true, state.hideValues).replace(/^-/, '−')}{' '}
-                acumulado
+                sobre custo das posições
               </span>
             </div>
           </button>
@@ -2127,6 +2127,13 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
           {carteiraTab === 'resumo' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className={`${cardSurface} lg:col-span-2 space-y-3`}>
+                <h3 className="font-display text-base font-bold text-texto">Resultado dos investimentos{portfolio.missingQuoteTickers.length ? ' (estimado)' : ''}</h3>
+                {([['Valorização das posições abertas', portfolio.totalProfitLoss], ['Resultado das vendas', portfolio.realizedProfitLoss], ['Proventos registrados', portfolio.totalDividends], ['Resultado acumulado em reais', portfolio.totalInvestmentResult]] as const).map(([label,value]) => (
+                  <div key={label} className="flex flex-wrap justify-between gap-2 text-sm text-texto"><span>{label}</span><strong className="nilo-numero">{formatBRL(value,state.hideValues)}</strong></div>
+                ))}
+                <p className="text-xs text-texto-secundario">Soma dos resultados das operações e proventos registrados, sem contar aportes como lucro. Não é rentabilidade percentual ponderada pelo tempo.</p>
+              </div>
               <div className="space-y-3.5">
                 <div className={`${cardSurface} space-y-4`}>
                   <h3 className="font-display text-base font-bold text-texto">
@@ -2151,7 +2158,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   </div>
                   <div className="rounded-[16px] bg-superficie border border-divisor p-4">
                     <p className="text-[11px] font-bold text-texto-secundario">
-                      Rentabilidade
+                      Variação das posições abertas
                     </p>
                     <div className="mt-1">
                       <SignedPercentBadge
