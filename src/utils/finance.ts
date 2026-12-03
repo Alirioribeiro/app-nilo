@@ -1,3 +1,4 @@
+import { replayPortfolioLedger, type TickerCorporateAction } from './portfolioLedger';
 import {
   Asset,
   DividendRecord,
@@ -100,9 +101,11 @@ export function computePortfolioSummary(
   assets: Asset[],
   transactions: PortfolioTransaction[],
   dividends: DividendRecord[],
-  referenceMonthYYYYMM?: string
+  referenceMonthYYYYMM?: string,
+  corporateActions: readonly TickerCorporateAction[] = []
 ): {
   positions: PortfolioPosition[];
+  ledgerError: string | null;
   totalInvested: number;
   totalMarketValue: number;
   totalProfitLoss: number;
@@ -116,43 +119,9 @@ export function computePortfolioSummary(
   allocationByClass: { label: string; value: number; pct: number }[];
   allocationBySector: { label: string; value: number; pct: number }[];
 } {
-  const map = new Map<
-    string,
-    { qty: number; costBasis: number; realizedProfit: number }
-  >();
-
-  // Same-day tie-breaker: process 'compra' before 'venda' so intraday sells never run against zero balance
-  const sorted = [...transactions].sort((a, b) => {
-    const dateCmp = String(a.date ?? '').localeCompare(String(b.date ?? ''));
-    if (dateCmp !== 0) return dateCmp;
-    if (a.type === b.type) return 0;
-    return a.type === 'compra' ? -1 : 1;
-  });
-
-  for (const tx of sorted) {
-    const qty = safeNonNeg(tx.quantity, 0);
-    const unitPrice = safeNonNeg(tx.unitPrice, 0);
-    const costs = safeNonNeg(tx.costs, 0);
-    if (!tx.ticker || qty <= 0) continue;
-
-    const entry = map.get(tx.ticker) ?? { qty: 0, costBasis: 0, realizedProfit: 0 };
-    if (tx.type === 'compra') {
-      entry.qty += qty;
-      entry.costBasis += qty * unitPrice + costs;
-    } else if (tx.type === 'venda' && entry.qty > 1e-8) {
-      const sellQty = Math.min(qty, entry.qty);
-      const avg = entry.costBasis / entry.qty;
-      const proceeds = sellQty * unitPrice - costs;
-      entry.realizedProfit += proceeds - sellQty * avg;
-      entry.qty -= sellQty;
-      entry.costBasis = Math.max(0, entry.costBasis - sellQty * avg);
-      if (entry.qty <= 1e-8) {
-        entry.qty = 0;
-        entry.costBasis = 0;
-      }
-    }
-    map.set(tx.ticker, entry);
-  }
+  const ledger = replayPortfolioLedger(transactions,corporateActions);
+  const map = ledger.ok ? ledger.positions : new Map<string, import('./portfolioLedger').LedgerPosition>();
+  const ledgerError = ledger.ok ? null : ledger.reason;
 
   const divByTicker = new Map<string, number>();
   const nowMonth = referenceMonthYYYYMM || new Date().toISOString().slice(0, 7);
@@ -175,13 +144,13 @@ export function computePortfolioSummary(
 
   for (const [ticker, entry] of map.entries()) {
     realizedProfitLoss += entry.realizedProfit;
-    if (entry.qty <= 1e-8) continue;
+    if (entry.quantity <= 1e-8) continue;
     const asset = assets.find((a) => a.ticker === ticker);
-    const fallbackAvg = entry.costBasis / entry.qty;
+    const fallbackAvg = entry.costBasis / entry.quantity;
     const valuationEstimated = !asset || !isFiniteNum(asset.price) || asset.price <= 0;
     const currentPrice = valuationEstimated ? fallbackAvg : asset!.price;
-    const currentValue = entry.qty * currentPrice;
-    const avgPrice = entry.qty > 0 ? entry.costBasis / entry.qty : 0;
+    const currentValue = entry.quantity * currentPrice;
+    const avgPrice = entry.quantity > 0 ? entry.costBasis / entry.quantity : 0;
     const profitLoss = currentValue - entry.costBasis;
     const profitLossPct = entry.costBasis > 0 ? (profitLoss / entry.costBasis) * 100 : 0;
 
@@ -191,7 +160,7 @@ export function computePortfolioSummary(
     rawPositions.push({
       ticker,
       asset,
-      quantity: entry.qty,
+      quantity: entry.quantity,
       avgPrice,
       totalInvested: entry.costBasis,
       currentValue,
@@ -239,13 +208,14 @@ export function computePortfolioSummary(
 
   return {
     positions,
+    ledgerError,
     totalInvested,
     totalMarketValue,
     totalProfitLoss,
     totalReturnPct,
     missingQuoteTickers: positions.filter(p => p.valuationEstimated).map(p => p.ticker),
     realizedProfitLoss,
-    totalInvestmentResult: totalProfitLoss + realizedProfitLoss + totalDividends,
+    totalInvestmentResult: totalProfitLoss + realizedProfitLoss + totalDividends + [...map.values()].reduce((sum,p)=>sum-p.bonusDeclaredCost,0),
     totalDividends,
     dividendsCurrentMonth,
     allocationByClass,
