@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeCsvBytes, previewStatement, filterNewImportRows, MAX_IMPORT_BYTES } from '../src/services/statementImport.ts';
-import { INITIAL_STATE } from '../src/data/initialState.ts';
+import { INITIAL_STATE, ACADEMY_MODULES } from '../src/data/initialState.ts';
 import type { Asset, PortfolioTransaction, ValuationSettings } from '../src/types/nilo.ts';
 import {
   calcRequiredMonthlyAporte,
@@ -563,5 +563,34 @@ describe('CEO-010: comparação com NumPy Financial (FV, PMT e PV)', () => {
   it('taxa próxima de zero preserva os aportes sem cancelamento numérico', () => {
     assert.ok(Math.abs(calcCompoundInterest(1000,100,1e-9,1).finalBalance-2200)<1e-5);
     assert.ok(Math.abs(calcRequiredMonthlyAporte(2200,1000,1,1e-9).requiredMonthly-100)<1e-5);
+  });
+});
+
+describe('CEO-010: integridade da Academia', () => {
+  it('preserva as trilhas e aulas anteriores e oferece as novas trilhas', () => {
+    const moduleIds = ACADEMY_MODULES.map(m => m.id);
+    const lessons = ACADEMY_MODULES.flatMap(m => m.lessons);
+    assert.equal(new Set(moduleIds).size, moduleIds.length);
+    assert.equal(new Set(lessons.map(l=>l.id)).size, lessons.length);
+    for(const id of ['mod_organizacao','mod_renda_fixa_acoes','mod_valuation','mod_riscos','mod_credito','mod_renda_longo']) assert.ok(moduleIds.includes(id));
+    for(const id of ['les_fluxo_caixa','les_reserva','les_fii_tijolo_papel','les_graham_bazin','les_inflacao_real']) assert.ok(lessons.some(l=>l.id===id));
+    assert.ok(lessons.length>=11);
+  });
+  it('valida identificadores, conteúdo, opções e explicações dos quizzes', () => {
+    const questions = new Set<string>();
+    for(const module of ACADEMY_MODULES) {
+      assert.ok(module.lessons.length>0);
+      for(const lesson of module.lessons) {
+        assert.ok(lesson.durationMin>0 && lesson.content.length>0 && lesson.practicalExample.trim().length>0);
+        assert.ok(lesson.quiz.length>0);
+        for(const q of lesson.quiz) {
+          assert.ok(!questions.has(q.id));
+          questions.add(q.id);
+          assert.ok(q.prompt.trim() && q.explanation.trim());
+          assert.ok(q.options.length>=2 && new Set(q.options).size===q.options.length);
+          assert.ok(Number.isInteger(q.correctIndex) && q.correctIndex>=0 && q.correctIndex<q.options.length);
+        }
+      }
+    }
   });
 });
