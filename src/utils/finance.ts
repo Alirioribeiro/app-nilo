@@ -93,6 +93,7 @@ export interface PortfolioPosition {
   profitLossPct: number;
   dividendsTotal: number;
   allocationPct: number;
+  valuationEstimated: boolean;
 }
 
 export function computePortfolioSummary(
@@ -106,6 +107,7 @@ export function computePortfolioSummary(
   totalMarketValue: number;
   totalProfitLoss: number;
   totalReturnPct: number;
+  missingQuoteTickers: string[];
   realizedProfitLoss: number;
   totalDividends: number;
   dividendsCurrentMonth: number;
@@ -174,7 +176,8 @@ export function computePortfolioSummary(
     if (entry.qty <= 1e-8) continue;
     const asset = assets.find((a) => a.ticker === ticker);
     const fallbackAvg = entry.costBasis / entry.qty;
-    const currentPrice = asset && isFiniteNum(asset.price) && asset.price >= 0 ? asset.price : fallbackAvg;
+    const valuationEstimated = !asset || !isFiniteNum(asset.price) || asset.price <= 0;
+    const currentPrice = valuationEstimated ? fallbackAvg : asset!.price;
     const currentValue = entry.qty * currentPrice;
     const avgPrice = entry.qty > 0 ? entry.costBasis / entry.qty : 0;
     const profitLoss = currentValue - entry.costBasis;
@@ -193,6 +196,7 @@ export function computePortfolioSummary(
       profitLoss,
       profitLossPct,
       dividendsTotal: divByTicker.get(ticker) ?? 0,
+      valuationEstimated,
     });
   }
 
@@ -237,6 +241,7 @@ export function computePortfolioSummary(
     totalMarketValue,
     totalProfitLoss,
     totalReturnPct,
+    missingQuoteTickers: positions.filter(p => p.valuationEstimated).map(p => p.ticker),
     realizedProfitLoss,
     totalDividends,
     dividendsCurrentMonth,
