@@ -185,7 +185,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
   const [availableCash, setAvailableCash] = useState(1200);
   const [calcTarget, setCalcTarget] = useState<CalculatorId>('juros_compostos');
-  const [submittingTicker, setSubmittingTicker] = useState<string | null>(null);
+  
   const [isSubmittingPtx, setIsSubmittingPtx] = useState(false);
 
   const [showNewAssetForm, setShowNewAssetForm] = useState(false);
@@ -2044,54 +2044,21 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   <span className="text-[11px] text-texto-secundario nilo-numero">
                     Cotação atual: {formatBRL(c.asset.price, state.hideValues)}
                   </span>
-                  <button
-                    type="button"
-                    disabled={submittingTicker === c.asset.ticker || c.asset.price <= 0}
-                    onClick={() => {
-                      if (submittingTicker) return;
-                      const qty =
-                        c.suggestedShares >= 1
-                          ? c.suggestedShares
-                          : availableCash > 0 && c.asset.price > 0
-                          ? Math.max(0.01, Number((availableCash / c.asset.price).toFixed(4)))
-                          : 1;
-                      setSubmittingTicker(c.asset.ticker);
-                      onAddPortfolioTx({
-                        ticker: c.asset.ticker,
-                        type: 'compra',
-                        quantity: qty,
-                        unitPrice: c.asset.price,
-                        costs: 0,
-                        date: new Date().toISOString().slice(0, 10),
-                      });
-                      toast.success(
-                        'Aporte registrado.',
-                        `${qty} un. de ${c.asset.ticker} a ${formatBRL(c.asset.price, state.hideValues)}`
-                      );
-                      setTimeout(() => setSubmittingTicker(null), 220);
-                    }}
-                    className="nilo-botao min-h-[44px] px-4 rounded-full bg-petroleo hover:bg-petroleo-medio text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
-                  >
-                    <Plus size={15} aria-hidden="true" />
-                    <span>Registrar aporte</span>
-                  </button>
+                  <span className="text-xs text-texto-secundario">Simulação educativa — registre apenas operações efetivamente realizadas na carteira.</span>
                 </div>
               </div>
             ))}
 
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => toast.success('Simulação salva.', 'Motor de Aportes')}
-                className="nilo-botao min-h-[44px] px-5 rounded-full bg-superficie border border-divisor text-petroleo text-xs font-bold hover:bg-superficie-suave transition-colors"
-              >
-                Salvar simulação
-              </button>
+            <div className="rounded-[16px] bg-superficie border border-divisor p-4 text-sm text-texto space-y-1">
+              <p>Orçamento simulado: {formatBRL(availableCash,state.hideValues)}</p>
+              <p>Total distribuído: {formatBRL(aporteResult.allocatedCash,state.hideValues)}</p>
+              <p>Saldo não alocado: {formatBRL(aporteResult.remainingCash,state.hideValues)}</p>
+              <p className="text-xs text-texto-secundario">Distribuição sequencial por pontuação, em unidades inteiras, sem ordens automáticas. Custos operacionais não incluídos.</p>
             </div>
 
             <div className="rounded-[16px] bg-superficie border border-divisor p-4 text-xs text-texto">
               <strong>Alternativa estratégica de caixa:</strong> Caso nenhum ativo esteja abaixo do seu preço de oportunidade ou sua reserva ainda esteja em construção, manter{' '}
-              {formatBRL(availableCash, state.hideValues)} em liquidez diária (Tesouro Selic / CDB 100% CDI) preserva poder de compra para momentos melhores.
+              {formatBRL(availableCash, state.hideValues)} em liquidez diária (Tesouro Selic / CDB 100% CDI) pode manter recursos disponíveis, sujeito a riscos, tributos e condições de liquidez.
             </div>
           </div>
         </div>
