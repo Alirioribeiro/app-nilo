@@ -1204,7 +1204,8 @@ export function calcSyntheticCoveredCall(
   const rocPct = s > 0 ? (p / s) * 100 : 0;
   const effectiveBuyPrice = Math.max(0, s - p);
   const breakEven = Math.max(0, s - p);
-  const maxProfit = strike > s ? strike - s + p : p;
+  // Net payoff at exercise, including a strike below acquisition price.
+  const maxProfit = strike - s + p;
   const riskNote =
     'Risco: Obrigação de entregar o ativo no preço de exercício (strike) caso a cotação suba acima dele, limitando o ganho de capital na alta. Em forte queda, o prêmio reduz parcialmente a perda, mas não protege o capital total investido.';
 
