@@ -452,6 +452,7 @@ export interface AporteCandidateScore {
   suggestedShares: number;
   suggestedAmount: number;
   projectedAllocationPct: number;
+  targetAllocationPct: number | null;
   reasons: string[];
   warnings: string[];
 }
@@ -463,13 +464,15 @@ export function scoreAssetsForAporte(
   weights: PrioritizationWeights,
   valuationSettings: ValuationSettings,
   availableCash: number,
-  emergencyReserveMonths: number
+  emergencyReserveMonths: number,
+  allocationTargets?: Record<string, number>
 ): {
   reserveAlert: string | null;
   candidates: AporteCandidateScore[];
   weightSum: number;
   allocatedCash: number;
   remainingCash: number;
+  targetError: string | null;
 } {
   const cleanWeights: PrioritizationWeights = {
     quality: safeNonNeg(weights.quality, 0),
@@ -628,6 +631,7 @@ export function scoreAssetsForAporte(
       suggestedShares,
       suggestedAmount,
       projectedAllocationPct: currentAllocationPct,
+      targetAllocationPct: null,
       reasons,
       warnings,
     };
@@ -641,7 +645,21 @@ export function scoreAssetsForAporte(
   const existingTotal = positions.reduce((sum,p)=>sum+safeNonNeg(p.currentValue,0),0);
   const concentrationLimit = 0.25;
   const uncertainPortfolio = positions.some(p=>p.valuationEstimated);
-  for (const candidate of candidates) {
+  const targetEntries = Object.entries(allocationTargets ?? {});
+  const knownTickers = new Set([...assets.map(a=>a.ticker),...positions.map(p=>p.ticker)]);
+  const targetError = allocationTargets !== undefined && (
+    targetEntries.length === 0 ||
+    targetEntries.some(([ticker,value])=>!knownTickers.has(ticker)||!isFiniteNum(value)||value<0||value>100) ||
+    Math.abs(targetEntries.reduce((sum,[,value])=>sum+value,0)-100)>1e-6
+  ) ? 'Metas inválidas: informe percentuais de ativos conhecidos que somem 100%.' : null;
+  const targetOrder = allocationTargets && !targetError
+    ? [...candidates].sort((a,b)=>{
+        const gap = (c:AporteCandidateScore) => (allocationTargets[c.asset.ticker] ?? 0)-c.currentAllocationPct;
+        return gap(b)-gap(a) || b.totalScore-a.totalScore || a.asset.ticker.localeCompare(b.asset.ticker);
+      }) : candidates;
+  for (const candidate of targetOrder) {
+    candidate.targetAllocationPct = allocationTargets && !targetError ? allocationTargets[candidate.asset.ticker] ?? 0 : null;
+    if (targetError) continue;
     if (allocatedTickers.has(candidate.asset.ticker)) continue;
     allocatedTickers.add(candidate.asset.ticker);
     if (candidate.valuation.verdict !== 'Oportunidade' && candidate.valuation.verdict !== 'Faixa aceitável') continue;
@@ -652,7 +670,11 @@ export function scoreAssetsForAporte(
     const held = positions.filter(p=>p.ticker===candidate.asset.ticker).reduce((sum,p)=>sum+safeNonNeg(p.currentValue,0),0);
     // Conservative bound using only existing assets and this purchase, not unspent cash.
     const capacity = existingTotal > 0 ? Math.max(0,(concentrationLimit*existingTotal-held)/(1-concentrationLimit)) : Infinity;
-    const maxCents = Math.min(remainingCents, Math.floor(capacity*100+1e-8));
+    // Planned allocation uses invested capital only; never assume residual cash has been invested.
+    const target = candidate.targetAllocationPct === null ? null : candidate.targetAllocationPct/100;
+    const targetCapacity = target === null ? Infinity : target === 0 ? 0 :
+      Math.max(0, target*(existingTotal+budgetCents/100)-held);
+    const maxCents = Math.min(remainingCents, Math.floor(capacity*100+1e-8), Math.floor(targetCapacity*100+1e-8));
     candidate.suggestedShares = Math.floor(maxCents / unitCents);
     if (existingTotal > 0 && maxCents < remainingCents) candidate.warnings.push('Limite conservador de 25% por ativo na carteira após o aporte.');
     const costCents = candidate.suggestedShares * unitCents;
@@ -665,7 +687,7 @@ export function scoreAssetsForAporte(
     candidate.projectedAllocationPct = projectedTotal > 0 ? (held+candidate.suggestedAmount)/projectedTotal*100 : 0;
     if (existingTotal === 0 && candidate.projectedAllocationPct > 25) candidate.warnings.push('Carteira inicial concentrada: simulação não assegura diversificação; avalie outras alternativas.');
   }
-  return { reserveAlert, candidates, weightSum, allocatedCash: (budgetCents - remainingCents) / 100, remainingCash: remainingCents / 100 };
+  return { reserveAlert, candidates, weightSum, allocatedCash: (budgetCents - remainingCents) / 100, remainingCash: remainingCents / 100, targetError };
 }
 
 export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string) {
