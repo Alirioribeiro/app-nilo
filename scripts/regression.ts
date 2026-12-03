@@ -108,3 +108,11 @@ test('integridade: demonstração não sobrescreve perfil local nem legado', () 
    else Reflect.deleteProperty(globalThis,'localStorage');
  }
 });
+
+import { calcSyntheticCoveredCall } from '../src/utils/finance.ts';
+test('CALL coberta: strike abaixo do custo pode limitar resultado a prejuízo',()=>{
+ assert.equal(calcSyntheticCoveredCall(10,9,0.5).maxProfit,-0.5);
+ assert.equal(calcSyntheticCoveredCall(10,10,0.5).maxProfit,0.5);
+ assert.equal(calcSyntheticCoveredCall(10,12,0.5).maxProfit,2.5);
+ assert.equal(calcSyntheticCoveredCall(10,9,0.5).breakEven,9.5);
+});
