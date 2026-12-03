@@ -409,6 +409,181 @@ export const ACADEMY_MODULES: AcademyModule[] = [
       },
     ],
   },
+  {
+    "id": "mod_credito",
+    "title": "05. Crédito, dívidas e decisões financeiras",
+    "track": "Finanças na prática",
+    "level": "Iniciante",
+    "description": "Aprenda a comparar custos e evitar dupla contagem.",
+    "lessons": [
+      {
+        "id": "les_credito_cet",
+        "title": "CET e custo real do crédito",
+        "durationMin": 6,
+        "summary": "Compare o custo total, não apenas a taxa mensal.",
+        "content": [
+          "O Custo Efetivo Total agrega juros e demais encargos aplicáveis à operação, permitindo comparar propostas equivalentes.",
+          "Confira valor líquido recebido, prazo, número de parcelas e total pago. Uma parcela menor pode custar mais quando o prazo é maior."
+        ],
+        "practicalExample": "Receber R$ 1.000 e devolver 12 parcelas de R$ 100 totaliza R$ 1.200; os R$ 200 adicionais não equivalem a uma taxa anual de 20%, pois há amortizações mensais.",
+        "xpReward": 120,
+        "coinReward": 80,
+        "quiz": [
+          {
+            "id": "q_les_credito_cet",
+            "prompt": "Qual dado é mais útil para comparar duas propostas equivalentes?",
+            "options": [
+              "CET, prazo e total pago",
+              "Somente a primeira parcela",
+              "Somente a cor do cartão"
+            ],
+            "correctIndex": 0,
+            "explanation": "O custo total e os fluxos de pagamento permitem uma comparação coerente."
+          }
+        ]
+      },
+      {
+        "id": "les_extratos",
+        "title": "Conciliação de extratos",
+        "durationMin": 6,
+        "summary": "Revise registros importados antes de confirmar.",
+        "content": [
+          "Concilie os lançamentos com o extrato e confira datas, valores e categorias.",
+          "Transferências entre contas próprias não criam renda. O pagamento de uma fatura não deve duplicar despesas que já foram registradas.",
+          "Dois lançamentos iguais podem ser compras distintas: confirme a origem antes de excluir."
+        ],
+        "practicalExample": "Uma compra de R$ 80 registrada no cartão e o pagamento da fatura de R$ 80 representam a mesma despesa de consumo.",
+        "xpReward": 120,
+        "coinReward": 80,
+        "quiz": [
+          {
+            "id": "q_les_extratos",
+            "prompt": "O pagamento da fatura deve duplicar uma compra já registrada?",
+            "options": [
+              "Não, deve apenas liquidar a obrigação",
+              "Sim, sempre",
+              "Apenas se for no débito"
+            ],
+            "correctIndex": 0,
+            "explanation": "Duplicar registros distorce o orçamento."
+          }
+        ]
+      },
+      {
+        "id": "les_avista_parcelado",
+        "title": "À vista ou parcelado?",
+        "durationMin": 6,
+        "summary": "Compare alternativas pelo valor presente.",
+        "content": [
+          "O valor presente desconta pagamentos futuros para a data de hoje.",
+          "Considere taxa de oportunidade líquida, liquidez disponível e risco de assumir dívida. Uma simulação não substitui a análise do orçamento."
+        ],
+        "practicalExample": "Doze pagamentos de R$ 100 no fim de cada mês, descontados a 1% ao mês, equivalem a aproximadamente R$ 1.125,51 hoje.",
+        "xpReward": 120,
+        "coinReward": 80,
+        "quiz": [
+          {
+            "id": "q_les_avista_parcelado",
+            "prompt": "O valor presente de pagamentos futuros positivos diminui quando a taxa de desconto aumenta?",
+            "options": [
+              "Sim, mantidos os demais fatores",
+              "Não, sempre aumenta",
+              "É sempre igual à soma das parcelas"
+            ],
+            "correctIndex": 0,
+            "explanation": "O desconto reduz o valor equivalente hoje dos pagamentos futuros."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "mod_renda_longo",
+    "title": "06. Planejamento, renda e independência",
+    "track": "Planejamento de longo prazo",
+    "level": "Intermediário",
+    "description": "Simule metas e avalie hipóteses sem promessas de rendimento.",
+    "lessons": [
+      {
+        "id": "les_juros_aportes",
+        "title": "Juros compostos com aportes",
+        "durationMin": 6,
+        "summary": "Entenda capitalização e o efeito dos aportes regulares.",
+        "content": [
+          "Os juros compostos incidem sobre o saldo acumulado. O momento de cada aporte influencia o saldo final.",
+          "Use taxas equivalentes para comparar períodos e explicite se o aporte ocorre no início ou no fim do mês."
+        ],
+        "practicalExample": "R$ 1.000 iniciais e R$ 100 ao fim de cada mês, à taxa hipotética de 1% ao mês, resultam em cerca de R$ 2.395,08 após 12 meses, antes de impostos e custos.",
+        "xpReward": 120,
+        "coinReward": 80,
+        "quiz": [
+          {
+            "id": "q_les_juros_aportes",
+            "prompt": "Qual premissa altera o resultado da simulação?",
+            "options": [
+              "O momento do aporte",
+              "A cor do gráfico",
+              "O nome da meta"
+            ],
+            "correctIndex": 0,
+            "explanation": "Um aporte no início do período fica investido por mais tempo."
+          }
+        ]
+      },
+      {
+        "id": "les_renda_passiva",
+        "title": "Meta de renda passiva",
+        "durationMin": 6,
+        "summary": "Estime o patrimônio necessário com uma hipótese de rendimento.",
+        "content": [
+          "Divida a renda anual desejada pela taxa anual sustentável suposta. O resultado é um cenário, não uma promessa.",
+          "Rendimentos podem variar e o patrimônio pode oscilar. Considere tributos, inflação, custos e diversificação."
+        ],
+        "practicalExample": "Para uma renda hipotética de R$ 500 mensais a 6% anuais, a estimativa simplificada é R$ 100.000.",
+        "xpReward": 120,
+        "coinReward": 80,
+        "quiz": [
+          {
+            "id": "q_les_renda_passiva",
+            "prompt": "Uma taxa de rendimento estimada garante a renda futura?",
+            "options": [
+              "Não",
+              "Sim, para qualquer investimento",
+              "Sim, desde que o gráfico seja crescente"
+            ],
+            "correctIndex": 0,
+            "explanation": "Taxas futuras e distribuições são incertas."
+          }
+        ]
+      },
+      {
+        "id": "les_opcoes_risco",
+        "title": "Opções: compra premiada e renda adicional",
+        "durationMin": 6,
+        "summary": "Conheça obrigações e riscos antes de estudar opções.",
+        "content": [
+          "Uma PUT vendida pode obrigar a compra do ativo pelo preço de exercício. Uma CALL coberta pode obrigar a venda do ativo, limitando ganhos em alta.",
+          "O prêmio reduz o custo líquido ou aumenta a receita de uma operação, mas não elimina perdas. Custos, impostos, liquidez e garantias importam."
+        ],
+        "practicalExample": "Uma PUT com exercício de R$ 10 e prêmio de R$ 0,50 teria custo efetivo de R$ 9,50 por unidade se exercida, antes de custos. Se o ativo cair a R$ 6, permanece risco de perda.",
+        "xpReward": 120,
+        "coinReward": 80,
+        "quiz": [
+          {
+            "id": "q_les_opcoes_risco",
+            "prompt": "O prêmio de uma opção elimina a possibilidade de prejuízo?",
+            "options": [
+              "Não",
+              "Sim, sempre",
+              "Apenas se for uma PUT"
+            ],
+            "correctIndex": 0,
+            "explanation": "O prêmio é limitado e não elimina o risco do ativo nem as obrigações contratuais."
+          }
+        ]
+      }
+    ]
+  },
 ];
 
 export const EDUCATIONAL_CHALLENGES: ChallengeItem[] = [
