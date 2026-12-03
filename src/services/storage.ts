@@ -1,6 +1,6 @@
 import { DEFAULT_WIDGETS, createDemoState } from '../data/initialState';
 import { DashboardWidgetConfig, NiloAppState } from '../types/nilo';
-import { freshAccount } from '../utils/stateValidation';
+import { freshAccount, validateState } from '../utils/stateValidation';
 
 export interface AuthSession {
   uid: string;
@@ -315,39 +315,44 @@ export function createFreshAccountState(name: string, email: string): NiloAppSta
   return freshAccount(name.trim() || 'Investidor', email.trim());
 }
 
-export function hasStoredUserState(uid: string): boolean {
+// Validate candidates before preferring the synchronous copy over IndexedDB.
+function parseStoredState(raw: string | null): NiloAppState | null {
+  if (!raw) return null;
   try {
-    const uidKey = `${USER_STATE_PREFIX}${uid}`;
-    // Legacy guest data is also a stored state, not an empty account.
-    return Boolean(localStorage.getItem(uidKey) ?? (uid === GUEST_UID ? localStorage.getItem(LEGACY_STATE_KEY) : null));
+    const parsed = JSON.parse(raw) as Partial<NiloAppState>;
+    if (!parsed || typeof parsed !== 'object' || !parsed.profile || typeof parsed.profile !== 'object' || Array.isArray(parsed.profile)) return null;
+    return validateState(hydrateNiloState(parsed));
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function loadUserState(uid: string, fallbackDemo = false): NiloAppState {
+function readLocalState(uid: string): NiloAppState | null {
   try {
-    const uidKey = `${USER_STATE_PREFIX}${uid}`;
-    const raw =
-      localStorage.getItem(uidKey) ??
-      (uid === GUEST_UID ? localStorage.getItem(LEGACY_STATE_KEY) : null);
-    if (!raw) {
-      return uid === DEMO_UID && fallbackDemo ? createDemoState() : freshAccount();
-    }
-    const parsed = JSON.parse(raw) as Partial<NiloAppState>;
-    if (!parsed || typeof parsed !== 'object' || !parsed.profile) {
-      return uid === DEMO_UID && fallbackDemo ? createDemoState() : freshAccount();
-    }
-    return hydrateNiloState(parsed);
+    const primary = parseStoredState(localStorage.getItem(`${USER_STATE_PREFIX}${uid}`));
+    if (primary) return primary;
+    return uid === GUEST_UID ? parseStoredState(localStorage.getItem(LEGACY_STATE_KEY)) : null;
   } catch {
-    return uid === DEMO_UID && fallbackDemo ? createDemoState() : freshAccount();
+    return null;
   }
+}
+
+export function hasStoredUserState(uid: string): boolean {
+  return readLocalState(uid) !== null;
+}
+
+export function loadUserState(uid: string, fallbackDemo = false): NiloAppState {
+  return readLocalState(uid) ?? (uid === DEMO_UID && fallbackDemo ? createDemoState() : freshAccount());
 }
 
 export async function readUserStateFromIndexedDB(uid: string): Promise<NiloAppState | null> {
   const stored = await idbGet<Partial<NiloAppState>>(STORE_STATES, uid);
-  if (!stored || typeof stored !== 'object' || !stored.profile) return null;
-  return hydrateNiloState(stored);
+  try {
+    if (!stored || typeof stored !== 'object' || !stored.profile || typeof stored.profile !== 'object' || Array.isArray(stored.profile)) return null;
+    return validateState(hydrateNiloState(stored));
+  } catch {
+    return null;
+  }
 }
 
 export function saveUserState(uid: string, state: NiloAppState): void {
