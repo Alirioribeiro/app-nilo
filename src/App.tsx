@@ -78,6 +78,7 @@ import type { MenuSubView } from './components/MenuView';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { ToastProvider, useToast } from './components/ui/Toast';
 import { initGlobalErrorLogging } from './services/logger';
+import { filterNewImportRows, type ImportRow } from './services/statementImport';
 
 const FinancasView = React.lazy(() =>
   import('./components/FinancasView').then((m) => ({ default: m.FinancasView }))
@@ -774,6 +775,20 @@ function NiloAppShell() {
     }));
   };
 
+  const handleImportTransactions = (rows: ImportRow[]) => {
+    const uid = activeUid;
+    const generation = accountGenerationRef.current;
+    if (activeUidRef.current !== uid || stateOwnerRef.current !== uid || loadingUidRef.current === uid) return;
+    // Allocate stable, unique IDs before React invokes the pure updater.
+    const candidates = rows.map(row => ({...row, id: 'tx_import_' + globalThis.crypto.randomUUID()}));
+    setState(prev => {
+      if (activeUidRef.current !== uid || stateOwnerRef.current !== uid || accountGenerationRef.current !== generation || loadingUidRef.current === uid) return prev;
+      const accepted = filterNewImportRows(candidates, prev.transactions).accepted;
+      const keys = new Set(accepted);
+      return {...prev, transactions: [...candidates.filter(row => keys.has(row)), ...prev.transactions]};
+    });
+  };
+
   const handleUpdateTransaction = (tx: Transaction) => {
     setState((prev) => ({
       ...prev,
@@ -1464,11 +1479,13 @@ function NiloAppShell() {
           >
             {activeTab === 'financas' && (
               <FinancasView
+                key={activeUid}
                 state={state}
                 subTab={financasSubTab}
                 onChangeSubTab={setFinancasSubTab}
                 onSavePayslip={handleSavePayslip}
                 onAddTransaction={handleAddTransaction}
+                onImportTransactions={handleImportTransactions}
                 onUpdateTransaction={handleUpdateTransaction}
                 onDeleteTransaction={handleDeleteTransaction}
                 onRestoreTransaction={handleRestoreTransaction}
