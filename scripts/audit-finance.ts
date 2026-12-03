@@ -60,10 +60,10 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
     { id: '1', ticker: 'TEST4', type: 'venda', quantity: 50, unitPrice: 14, costs: 5, date: '2026-05-10' },
     { id: '2', ticker: 'TEST4', type: 'compra', quantity: 100, unitPrice: 12, costs: 10, date: '2026-05-10' },
     { id: '3', ticker: 'TEST4', type: 'compra', quantity: 100, unitPrice: 10, costs: 10, date: '2026-05-01' },
-    // Posição zerada com poeira decimal e entrada inválida (deve ser ignorada/zerada)
+    // Posição totalmente liquidada: preservar resultado realizado sem posição aberta.
     { id: '4', ticker: 'FII11', type: 'compra', quantity: 10, unitPrice: 95, costs: 0, date: '2026-05-02' },
     { id: '5', ticker: 'FII11', type: 'venda', quantity: 10, unitPrice: 100, costs: 0, date: '2026-05-03' },
-    { id: '6', ticker: 'TEST4', type: 'compra', quantity: Number.NaN, unitPrice: -5, costs: 0, date: '2026-05-11' },
+
   ];
 
   const divs = [
@@ -71,7 +71,10 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
     { id: 'd2', ticker: 'TEST4', amount: -50, date: '2026-05-16', kind: 'Dividendo' as const },
   ];
 
+  const invalidSummary = computePortfolioSummary(testAssets, [...txs,{ id: '6', ticker: 'TEST4', type: 'compra', quantity: Number.NaN, unitPrice: -5, costs: 0, date: '2026-05-11' }], divs, '2026-05');
+  assert.ok(invalidSummary.ledgerError, 'Histórico inválido deve sinalizar erro, não ignorar silenciosamente uma operação');
   const summary = computePortfolioSummary(testAssets, txs, divs, '2026-05');
+  assert.equal(summary.ledgerError,null);
   assert.equal(summary.positions.length, 1, 'Posição FII11 zerada não deve aparecer');
   const pos = summary.positions[0];
   assert.equal(pos.ticker, 'TEST4');
