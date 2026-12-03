@@ -1,3 +1,5 @@
+import { CorporateActionForm } from './CorporateActionForm';
+import { replayPortfolioLedger, type TickerCorporateAction } from '../utils/portfolioLedger';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -43,7 +45,6 @@ import {
   formatNumber,
   formatPercent,
   scoreAssetsForAporte,
-  validatePortfolioSellTransactions,
 } from '../utils/finance';
 import { CalculatorsPanel, CalculatorId } from './CalculatorsPanel';
 import { AllocationDonut, NILO_CHART_COLORS, TrendAreaChart } from './Charts';
@@ -109,6 +110,7 @@ interface InvestirViewProps {
   onUpdateAsset: (asset: Asset) => void;
   onAddAsset: (asset: Asset) => void;
   onAddPortfolioTx: (tx: Omit<PortfolioTransaction, 'id'>) => void;
+  onAddCorporateAction: (event: TickerCorporateAction) => void;
   onAddDividend: (d: Omit<DividendRecord, 'id'>) => void;
   onAddSnapshot: (month: string, marketValue: number, invested: number) => void;
   onUpdateValuationSettings: (s: ValuationSettings) => void;
@@ -155,6 +157,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
   onUpdateAsset,
   onAddAsset,
   onAddPortfolioTx,
+  onAddCorporateAction,
   onAddDividend,
   onAddSnapshot,
   onUpdateValuationSettings,
@@ -235,9 +238,9 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
       computePortfolioSummary(
         state.assets,
         state.portfolioTransactions,
-        state.dividends
+        state.dividends, undefined, state.corporateActions
       ),
-    [state.assets, state.portfolioTransactions, state.dividends]
+    [state.assets, state.portfolioTransactions, state.dividends, state.corporateActions]
   );
 
   const selectedAsset =
@@ -2283,18 +2286,10 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                     costs,
                     date: ptxForm.date,
                   };
-                  if (ptxForm.type === 'venda') {
-                    const validation = validatePortfolioSellTransactions([
-                      ...state.portfolioTransactions,
-                      candidateTx,
-                    ]);
-                    if (!validation.valid) {
-                      toast.error(
-                        'Operação não concluída.',
-                        'A quantidade excede o saldo disponível do ativo.'
-                      );
-                      return;
-                    }
+                  const validation = replayPortfolioLedger([...state.portfolioTransactions,candidateTx],state.corporateActions??[]);
+                  if (!validation.ok) {
+                    toast.error('Operação não concluída.',validation.reason);
+                    return;
                   }
                   setIsSubmittingPtx(true);
                   try {
@@ -2387,7 +2382,9 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 </button>
               </form>
 
-              <div className="lg:col-span-2 rounded-[16px] bg-superficie border border-divisor divide-y divide-borda-sutil">
+              <div className="lg:col-span-2 space-y-3">
+                <CorporateActionForm state={state} onAdd={onAddCorporateAction}/>
+                {portfolio.ledgerError && <p role="alert" className="text-sm text-negativo">Histórico inconsistente: {portfolio.ledgerError}. Valores indisponíveis.</p>}
                 {portfolio.positions.map((pos) => {
                   const isPosProfit = pos.profitLoss >= 0;
                   return (
