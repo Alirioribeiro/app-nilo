@@ -253,6 +253,27 @@ export function computePortfolioSummary(
   };
 }
 
+/** Manual FCFE per share: explicit annual projections and perpetual terminal value.
+ * No debt adjustment: these cash flows must already belong to equity holders.
+ */
+export function calcDiscountedEquityCashFlow(
+  annualFlows: number[], discountPct: number, terminalGrowthPct: number
+): { price: number; presentValueFlows: number; presentValueTerminal: number } | null {
+  if (!Array.isArray(annualFlows) || annualFlows.length < 1 || annualFlows.length > 20 ||
+      !annualFlows.every(isFiniteNum) || !isFiniteNum(discountPct) ||
+      !isFiniteNum(terminalGrowthPct) || discountPct <= 0 ||
+      terminalGrowthPct <= -100 || discountPct <= terminalGrowthPct) return null;
+  const last = annualFlows[annualFlows.length - 1];
+  if (last <= 0) return null;
+  const k = discountPct / 100;
+  const g = terminalGrowthPct / 100;
+  const presentValueFlows = annualFlows.reduce((sum, flow, i) => sum + flow / Math.pow(1 + k, i + 1), 0);
+  const presentValueTerminal = last * (1 + g) / (k - g) / Math.pow(1 + k, annualFlows.length);
+  const price = presentValueFlows + presentValueTerminal;
+  return Number.isFinite(price) && Number.isFinite(presentValueFlows) &&
+    Number.isFinite(presentValueTerminal) ? {price,presentValueFlows,presentValueTerminal} : null;
+}
+
 export interface ValuationResult {
   grahamPrice: number | null;
   grahamNote: string;
@@ -329,7 +350,7 @@ export function evaluateAssetValuation(
 
   // The dividend discount model is not a free-cash-flow valuation.
   const dcfPrice: number | null = null;
-  const dcfNote = 'FCD indisponível: requer projeções de fluxo de caixa livre, taxa de desconto e valor terminal; lucro e payout não substituem esses dados.';
+  const dcfNote = 'FCD automático indisponível sem projeções de fluxo de caixa livre. Utilize a simulação manual abaixo quando aplicável.';
   let gordonPrice: number | null = null;
   let gordonNote = 'Gordon requer LPA positivo, payout informado entre 0 e 100% e taxa de desconto superior ao crescimento.';
   const ke = cleanDcfDiscountPct / 100;
