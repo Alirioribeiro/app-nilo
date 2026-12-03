@@ -205,9 +205,8 @@ export function startLocalProfileSession(
       ...existing.profile,
       name: cleanName,
       email: cleanEmail,
-      lgpdConsentAccepted: true,
-      lgpdConsentDate:
-        existing.profile.lgpdConsentDate || new Date().toISOString().slice(0, 10),
+      lgpdConsentAccepted: existing.profile.lgpdConsentAccepted === true,
+      lgpdConsentDate: existing.profile.lgpdConsentDate,
     },
   };
   saveAuthSession(session);
@@ -297,7 +296,6 @@ export function hydrateNiloState(parsed: Partial<NiloAppState>): NiloAppState {
 }
 
 export function createFreshAccountState(name: string, email: string): NiloAppState {
-  const today = new Date().toISOString().slice(0, 10);
   return {
     ...INITIAL_STATE,
     widgets: DEFAULT_WIDGETS,
@@ -305,8 +303,8 @@ export function createFreshAccountState(name: string, email: string): NiloAppSta
       ...INITIAL_STATE.profile,
       name: name.trim() || INITIAL_STATE.profile.name,
       email: email.trim(),
-      lgpdConsentAccepted: true,
-      lgpdConsentDate: today,
+      lgpdConsentAccepted: false,
+      lgpdConsentDate: undefined,
     },
   };
 }
