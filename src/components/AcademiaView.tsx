@@ -1176,7 +1176,7 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
                         ? ` · +${activeLesson.xpReward} XP · +${activeLesson.coinReward} moedas`
                         : ''}
                     </p>
-                    <h3 className="text-[20px] font-bold text-texto truncate">
+                    <h3 className="text-[20px] font-bold text-texto break-words leading-tight">
                       {activeLesson.title}
                     </h3>
                   </div>
