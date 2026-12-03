@@ -57,6 +57,8 @@ import {
   saveSyncMeta,
   saveUserState,
   startLocalProfileSession,
+  hasCurrentPrivacyConsent,
+  updatePrivacyConsent,
 } from './services/storage';
 import {
   CLOUD_ENABLED,
@@ -1704,20 +1706,13 @@ function NiloAppShell() {
             authError={authError}
             syncStatusMessage={syncStatusMessage}
             hasSyncConflict={syncMeta.conflict}
-            lgpdAccepted={state.profile.lgpdConsentAccepted}
+            lgpdAccepted={hasCurrentPrivacyConsent(state.profile)}
             defaultName={state.profile.name}
             defaultEmail={state.profile.email}
             onAcceptLgpd={(accepted) =>
               setState((prev) => ({
                 ...prev,
-                profile: {
-                  ...prev.profile,
-                  lgpdConsentAccepted: accepted,
-                  lgpdConsentDate: accepted
-                    ? new Date().toISOString()
-                    : undefined,
-                  lgpdConsentVersion: accepted ? 'nilo-privacy-v1' : undefined,
-                },
+                profile: updatePrivacyConsent(prev.profile, accepted),
               }))
             }
             onGoogleLogin={handleGoogleLogin}
