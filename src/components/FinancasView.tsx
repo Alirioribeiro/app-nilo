@@ -983,7 +983,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                   type="month"
                   value={payslipDraft.referenceMonth}
                   onChange={(e) =>
-                    setPayslipDraft({ ...payslipDraft, referenceMonth: e.target.value })
+                    setPayslipDraft({ ...payslipDraft, referenceMonth: e.target.value, salaryReceived: false, otherIncomeReceived: false })
                   }
                   className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto"
                 />
@@ -1015,6 +1015,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                     setPayslipDraft({
                       ...payslipDraft,
                       grossSalary: Math.max(0, Number(e.target.value) || 0),
+                      salaryReceived: false,
                     })
                   }
                   className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto nilo-numero"
@@ -1047,6 +1048,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                     setPayslipDraft({
                       ...payslipDraft,
                       netSalary: Math.max(0, Number(e.target.value) || 0),
+                      salaryReceived: false,
                     })
                   }
                   className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto nilo-numero"
@@ -1079,6 +1081,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                     setPayslipDraft({
                       ...payslipDraft,
                       otherIncome: Math.max(0, Number(e.target.value) || 0),
+                      otherIncomeReceived: false,
                     })
                   }
                   className="w-full min-h-[44px] px-3 rounded-xl bg-fundo border border-divisor text-texto nilo-numero"
@@ -1086,6 +1089,17 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
               </label>
             </div>
 
+            <div className="space-y-2">
+              <label className="flex items-center gap-3 min-h-[44px] text-sm text-texto">
+                <input type="checkbox" checked={payslipDraft.salaryReceived === true} onChange={(e) => setPayslipDraft({ ...payslipDraft, salaryReceived: e.target.checked })} />
+                Salário líquido recebido neste mês
+              </label>
+              <label className="flex items-center gap-3 min-h-[44px] text-sm text-texto">
+                <input type="checkbox" checked={payslipDraft.otherIncomeReceived === true} onChange={(e) => setPayslipDraft({ ...payslipDraft, otherIncomeReceived: e.target.checked })} />
+                Outras receitas do holerite recebidas
+              </label>
+              <p className="text-sm text-texto">VA/VR não compõe o saldo em dinheiro. Não registre novamente nos lançamentos as receitas já informadas neste holerite.</p>
+            </div>
             <button
               type="submit"
               className="nilo-botao w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-full bg-petroleo hover:bg-petroleo-medio text-white text-[13px] font-semibold transition-colors"
