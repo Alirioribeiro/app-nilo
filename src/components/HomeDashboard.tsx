@@ -620,12 +620,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   key={id}
                   type="button"
                   onClick={() => onNavigateTab(tab, subview)}
-                  className="nilo-cartao nilo-botao w-full min-w-0 min-h-[78px] px-2 py-3 flex flex-col items-center justify-center gap-1.5 text-center hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
+                  className="nilo-cartao nilo-botao w-full min-w-0 min-h-[78px] px-1 py-3 flex flex-col items-center justify-center gap-1.5 text-center hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
                 >
                   <span className="w-10 h-10 rounded-xl bg-superficie-suave flex items-center justify-center text-petroleo shrink-0">
                     <Icon size={24} />
                   </span>
-                  <span className="text-[12px] font-semibold text-petroleo leading-tight truncate max-w-full">
+                  <span className="text-[12px] font-semibold text-petroleo leading-tight max-w-full wrap-anywhere">
                     {label}
                   </span>
                 </button>

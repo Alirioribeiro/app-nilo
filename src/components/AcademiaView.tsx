@@ -1037,7 +1037,7 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
                 />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-[15px] font-bold text-texto truncate">
+                    <h2 className="text-[15px] font-bold text-texto leading-snug">
                       Continue aprendendo
                     </h2>
                     <ChevronRight size={18} className="text-texto-secundario shrink-0" />
@@ -1068,13 +1068,13 @@ export const AcademiaView: React.FC<AcademiaViewProps> = ({
                     key={label}
                     type="button"
                     onClick={onClick}
-                    className="nilo-cartao nilo-botao p-3 flex flex-col items-center justify-center gap-2 min-h-[88px] hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
+                    className="nilo-cartao nilo-botao min-w-0 px-1 py-3 flex flex-col items-center justify-center gap-2 min-h-[88px] hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
                   >
                     <Icon
                       size={24}
                       className={accentGold ? 'text-dourado-texto' : 'text-petroleo'}
                     />
-                    <span className="text-[11.5px] font-semibold text-texto text-center leading-tight line-clamp-1">
+                    <span className="text-[11.5px] font-semibold text-texto text-center leading-tight max-w-full wrap-anywhere">
                       {label}
                     </span>
                   </button>

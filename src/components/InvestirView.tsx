@@ -634,7 +634,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 key={label}
                 type="button"
                 onClick={onClick}
-                className="nilo-cartao nilo-botao p-3 flex flex-col items-center justify-center gap-2 min-h-[88px] hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
+                className="nilo-cartao nilo-botao min-w-0 px-1 py-3 flex flex-col items-center justify-center gap-2 min-h-[88px] hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
               >
                 <Icon
                   size={24}
@@ -642,7 +642,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   aria-hidden="true"
                   className={accentGold ? 'text-dourado-texto' : 'text-petroleo'}
                 />
-                <span className="text-[11.5px] font-semibold text-texto text-center leading-tight line-clamp-1">
+                <span className="text-[11.5px] font-semibold text-texto text-center leading-tight max-w-full wrap-anywhere">
                   {label}
                 </span>
               </button>

@@ -1029,7 +1029,7 @@ export const MenuView: React.FC<MenuViewProps> = ({
             <h1 className="font-display text-[22px] sm:text-[26px] font-bold tracking-tight text-petroleo leading-tight truncate">
               Menu
             </h1>
-            <p className="text-xs text-texto-secundario truncate">
+            <p className="text-xs text-texto-secundario leading-snug">
               Configurações, conta, privacidade e atalhos.
             </p>
           </div>
@@ -1063,10 +1063,10 @@ export const MenuView: React.FC<MenuViewProps> = ({
                 </span>
               )}
               <div className="min-w-0">
-                <p className="font-display text-sm font-bold text-texto truncate">
+                <p className="font-display text-sm font-bold text-texto leading-snug">
                   {row.title}
                 </p>
-                <p className="text-xs text-texto-secundario truncate">{row.subtitle}</p>
+                <p className="text-xs text-texto-secundario leading-snug">{row.subtitle}</p>
               </div>
             </div>
             <ChevronRight size={18} className="text-texto-secundario shrink-0" />

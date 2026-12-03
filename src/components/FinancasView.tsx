@@ -577,7 +577,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                 key={label}
                 type="button"
                 onClick={onClick}
-                className="nilo-cartao nilo-botao p-3 flex flex-col items-center justify-center gap-2 min-h-[84px] hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
+                className="nilo-cartao nilo-botao min-w-0 px-0.5 py-3 flex flex-col items-center justify-center gap-2 min-h-[84px] hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
               >
                 <Icon
                   size={24}
@@ -585,7 +585,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                   aria-hidden="true"
                   className={accentGold ? 'text-dourado-texto' : 'text-petroleo'}
                 />
-                <span className="text-[11.5px] font-semibold text-texto text-center leading-tight line-clamp-1">
+                <span className="text-[10.5px] min-[360px]:text-[11.5px] font-semibold text-texto text-center leading-tight max-w-full wrap-anywhere">
                   {label}
                 </span>
               </button>
@@ -601,28 +601,26 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
             }}
             className="nilo-cartao nilo-botao w-full p-4 flex items-center justify-between gap-3 text-left hover:border-acao/40"
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-10 h-10 rounded-xl bg-superficie-suave border border-borda-sutil flex items-center justify-center text-petroleo shrink-0">
-                <CalendarCheck size={20} strokeWidth={1.9} aria-hidden="true" />
-              </span>
+            <span className="w-10 h-10 rounded-xl bg-superficie-suave border border-borda-sutil flex items-center justify-center text-petroleo shrink-0">
+              <CalendarCheck size={20} strokeWidth={1.9} aria-hidden="true" />
+            </span>
+            <div className="flex-1 min-w-0 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
               <div className="min-w-0">
                 <p className="text-[14px] font-bold text-texto">Próximo compromisso</p>
-                <p className="text-[12px] text-texto-secundario truncate">
+                <p className="text-[12px] text-texto-secundario wrap-anywhere">
                   {nextCommitment
                     ? `${nextCommitment.title} · Vence em ${nextCommitment.dueDate ?? nextCommitment.date}`
                     : 'Nenhum compromisso pendente no momento'}
                 </p>
               </div>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0 nilo-numero">
               {nextCommitment && (
-                <span className="text-[14px] font-bold text-negativo inline-flex items-center gap-1">
-                  <ArrowDown size={14} aria-hidden="true" />
-                  −{formatBRL(nextCommitment.amount, state.hideValues)}
+                <span className="text-[14px] font-bold text-negativo inline-flex items-center gap-1 nilo-numero sm:shrink-0">
+                  <ArrowDown size={14} className="shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 wrap-anywhere">−{formatBRL(nextCommitment.amount, state.hideValues)}</span>
                 </span>
               )}
-              <ChevronRight size={18} className="text-texto-secundario" aria-hidden="true" />
             </div>
+            <ChevronRight size={18} className="text-texto-secundario shrink-0" aria-hidden="true" />
           </button>
 
           <div id="financas-relatorios" className="pt-1">
