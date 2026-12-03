@@ -1061,7 +1061,7 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
   const portfolio = computePortfolioSummary(
     state.assets,
     state.portfolioTransactions,
-    state.dividends
+    state.dividends, undefined, state.corporateActions
   );
   const ranking = scoreAssetsForAporte(
     state.assets,
