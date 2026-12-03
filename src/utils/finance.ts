@@ -611,12 +611,11 @@ export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string)
     (t) => typeof t.date === 'string' && t.date.startsWith(monthYYYYMM)
   );
   const netSalary = safeNonNeg(state.payslip.netSalary, 0);
-  const benefits = safeNonNeg(state.payslip.benefits, 0);
   const otherIncome = safeNonNeg(state.payslip.otherIncome, 0);
 
   const salaryExpected =
     state.payslip.referenceMonth === monthYYYYMM
-      ? netSalary + benefits + otherIncome
+      ? netSalary + otherIncome
       : 0;
 
   const extraIncomePlanned = monthTx
@@ -641,7 +640,11 @@ export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string)
     .reduce((acc, t) => acc + safeNonNeg(t.amount, 0), 0);
 
   const totalIncomePlanned = salaryExpected + extraIncomePlanned;
-  const totalIncomeRealized = salaryExpected + extraIncomeRealized;
+  const salaryRealized = state.payslip.referenceMonth === monthYYYYMM
+    ? (state.payslip.salaryReceived === true ? netSalary : 0) +
+      (state.payslip.otherIncomeReceived === true ? otherIncome : 0)
+    : 0;
+  const totalIncomeRealized = salaryRealized + extraIncomeRealized;
   const projectedBalance = totalIncomePlanned - expensesPlanned - aportesPlanned;
   const realizedMovement = totalIncomeRealized - expensesRealized - aportesRealized;
 
