@@ -302,7 +302,8 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   assert.equal(targetPlan.candidates.find(c=>c.asset.ticker==='BOM3')?.suggestedAmount,40);
   assert.equal(targetPlan.candidates.find(c=>c.asset.ticker==='OUTR3')?.suggestedAmount,60);
   assert.equal(targetPlan.remainingCash,0);
-  for(const invalid of [{BOM3:70},{BOM3:-10,OUTR3:110},{DESCONHECIDO:100},{BOM3:NaN,OUTR3:100},{}]){
+  const invalidTargets: Record<string,number>[] = [{BOM3:70},{BOM3:-10,OUTR3:110},{DESCONHECIDO:100},{BOM3:NaN,OUTR3:100},{}];
+  for(const invalid of invalidTargets){
     const rejected=simulateTargets(invalid);
     assert.ok(rejected.targetError);
     assert.equal(rejected.allocatedCash,0);
