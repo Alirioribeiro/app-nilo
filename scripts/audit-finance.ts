@@ -84,6 +84,7 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   approxEqual(summary.realizedProfitLoss, 140 + 50, 1e-4, 'Lucro realizado acumulado (140 TEST4 + 50 FII11)');
   assert.equal(summary.totalDividends, 120, 'Proventos negativos devem ser ignorados');
   assert.equal(summary.dividendsCurrentMonth, 120);
+  approxEqual(summary.totalInvestmentResult, 895, 1e-4, 'Resultado acumulado = 585 + 190 + 120');
 }
 
 // 2. Fluxo de Caixa, Comprometimento Salarial e Reserva com Despesas = 0
