@@ -141,6 +141,46 @@ try {
     console.log('Design Lab: renderização, interação, botão desabilitado, toque e isolamento aprovados.');
   } finally { await labContext.close(); }
   await verifyAvatarAndNav();
+  // Real Chromium IndexedDB, separate disposable account keys.
+  const offline = await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
+  try {
+    const p = await offline.newPage();
+    await p.goto(base);
+    const uid='qa-corporate-'+randomUUID();
+    const other=uid+'-other';
+    const result=await p.evaluate(async ({uid,other})=>{
+      const {saveUserState,readUserStateFromIndexedDB,createFreshAccountState}=await import('/src/services/storage.ts');
+      const s=createFreshAccountState('QA','qa@example.invalid');
+      s.portfolioTransactions=[{id:'idb-buy',ticker:'ITSA4',type:'compra',quantity:100,unitPrice:10,costs:0,date:'2026-01-01'}];
+      s.corporateActions=[{id:'idb-split',ticker:'ITSA4',type:'desdobramento',date:'2026-02-01',numerator:2,denominator:1}];
+      saveUserState(uid,s);
+      saveUserState(other,createFreshAccountState('Other','other@example.invalid'));
+      for(let i=0;i<100;i++){
+        const a=await readUserStateFromIndexedDB(uid);
+        const b=await readUserStateFromIndexedDB(other);
+        if(a?.corporateActions?.length===1 && b){
+          localStorage.removeItem('nilo_user_state_v1_'+uid);
+          return {saved:a.corporateActions,isolated:b.corporateActions};
+        }
+        await new Promise(r=>setTimeout(r,50));
+      }
+      throw Error('IndexedDB não persistiu os eventos');
+    },{uid,other});
+    assert.equal(result.saved[0].id,'idb-split');
+    assert.deepEqual(result.isolated,[]);
+    await p.reload();
+    const recovered=await p.evaluate(async uid=>{
+      const {readUserStateFromIndexedDB}=await import('/src/services/storage.ts');
+      const {computePortfolioSummary}=await import('/src/utils/finance.ts');
+      const state=await readUserStateFromIndexedDB(uid);
+      if(!state)throw Error('Evento não recuperado do IndexedDB');
+      const s=computePortfolioSummary(state.assets,state.portfolioTransactions,state.dividends,undefined,state.corporateActions);
+      return {events:state.corporateActions.length,quantity:s.positions[0].quantity,avgPrice:s.positions[0].avgPrice,error:s.ledgerError,local:localStorage.getItem('nilo_user_state_v1_'+uid)};
+    },uid);
+    assert.deepEqual(recovered,{events:1,quantity:200,avgPrice:5,error:null,local:null});
+    console.log('IndexedDB real: recuperação após reload sem cópia localStorage e isolamento de eventos aprovados.');
+  } finally { await offline.close(); }
+
   await page.goto(base);
   await shown().waitFor();
   await shown().click();
