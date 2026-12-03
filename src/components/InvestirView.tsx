@@ -113,6 +113,7 @@ interface InvestirViewProps {
   onAddSnapshot: (month: string, marketValue: number, invested: number) => void;
   onUpdateValuationSettings: (s: ValuationSettings) => void;
   onUpdateWeights: (w: PrioritizationWeights) => void;
+  onSaveAllocationTargets: (targets: Record<string, number>) => void;
   quotesSyncing?: boolean;
   lastQuotesSyncAt?: string | null;
   onRefreshQuotes?: () => void;
@@ -158,6 +159,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
   onAddSnapshot,
   onUpdateValuationSettings,
   onUpdateWeights,
+  onSaveAllocationTargets,
   quotesSyncing = false,
   lastQuotesSyncAt = null,
   onRefreshQuotes,
@@ -184,8 +186,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
   >('oportunidade');
 
   const [availableCash, setAvailableCash] = useState(0);
-  const [useAllocationTargets, setUseAllocationTargets] = useState(false);
-  const [allocationTargets, setAllocationTargets] = useState<Record<string, number>>({});
+  const [useAllocationTargets, setUseAllocationTargets] = useState(Boolean(Object.keys(state.allocationTargets ?? {}).length));
+  const [allocationTargets, setAllocationTargets] = useState<Record<string, number>>({...state.allocationTargets});
   const [targetTicker, setTargetTicker] = useState('');
   const [calcTarget, setCalcTarget] = useState<CalculatorId>('juros_compostos');
   
@@ -1934,7 +1936,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 Simular por metas de alocação
               </label>
               {useAllocationTargets && <>
-                <p className="text-xs text-texto-secundario">Escolha os ativos e seus pesos desejados. A soma deve ser 100%. A simulação não é salva e não executa operações.</p>
+                <p className="text-xs text-texto-secundario">Escolha os ativos e seus pesos desejados. A soma deve ser 100%. Salve explicitamente as metas para recuperá-las nesta conta. A simulação não executa operações.</p>
                 <div className="flex flex-wrap gap-2">
                   <select aria-label="Ativo para adicionar à meta" value={targetTicker} onChange={e=>setTargetTicker(e.target.value)} className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-divisor bg-fundo px-3 text-sm">
                     <option value="">Selecionar ativo</option>
@@ -1950,6 +1952,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 </div>)}
                 <p className="text-sm font-semibold">Soma: {formatNumber(Object.values(allocationTargets).reduce((sum,p)=>sum+p,0),2)}%</p>
                 {aporteResult.targetError && <p role="alert" className="text-sm text-negativo">{aporteResult.targetError}</p>}
+                <div className="flex flex-wrap gap-2"><button type="button" disabled={Boolean(aporteResult.targetError)} onClick={()=>onSaveAllocationTargets({...allocationTargets})} className="min-h-[44px] rounded-xl bg-acao text-white px-4 disabled:opacity-50">Salvar metas</button><button type="button" onClick={()=>{onSaveAllocationTargets({});setAllocationTargets({});setUseAllocationTargets(false);}} className="min-h-[44px] px-3 text-sm text-negativo">Limpar metas salvas</button></div>
               </>}
             </section>
 
