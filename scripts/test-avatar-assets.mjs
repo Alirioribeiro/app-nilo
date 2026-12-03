@@ -15,5 +15,10 @@ const text = readFileSync(config, 'utf8');
 for (const match of text.matchAll(/from ['"]([^'"]+\.(?:webp|png))['"]/g)) assert.ok(existsSync(resolve(dirname(config), match[1])), `Asset ausente: ${match[1]}`);
 for (const file of readdirSync('src/components').filter(f => f.endsWith('.tsx'))) assert.ok(!readFileSync(`src/components/${file}`, 'utf8').includes('MascotAvatarSVG'), `SVG antigo em ${file}`);
 assert.ok(!existsSync('src/components/MascotAvatarSVG.tsx'));
-assert.match(readFileSync('src/index.css', 'utf8'), /prefers-reduced-motion: reduce/);
+const entry = readFileSync('src/index.css', 'utf8');
+for (const name of ['interaction','avatar']) {
+  const file = './nilo-ui/' + name + '.css';
+  assert.ok(entry.includes('@import "' + file + '";'), 'CSS modular não conectado: ' + file);
+  assert.match(readFileSync(resolve('src',file),'utf8'), /prefers-reduced-motion: reduce/);
+}
 console.log('Avatar: WebP 512px com alfa, tamanho, imports, remoção SVG e CSS de movimento reduzido verificados.');
