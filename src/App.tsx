@@ -178,7 +178,7 @@ function NiloAppShell() {
   syncMetaRef.current = syncMeta;
   const syncInflightRef = useRef(false);
   const stateOwnerRef = useRef(activeUid);
-  const loadingUidRef = useRef<string | null>(null);
+  const loadingUidRef = useRef<string | null>(hasStoredUserState(activeUid) ? null : activeUid);
   const accountGenerationRef = useRef(0);
   const observedAuthUidRef = useRef<string | null>(null);
   const discardUidRef = useRef<string | null>(null);
@@ -193,22 +193,30 @@ function NiloAppShell() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const idbQuotes = await readQuotesCacheFromIndexedDB();
-      if (!cancelled && idbQuotes && Object.keys(idbQuotes.quotes).length > 0) {
-        saveQuotesCache(idbQuotes.quotes, idbQuotes.fetchedAt);
-        skipDirtyRef.current = true;
-        setState((prev) => applyQuotesMapToState(prev, idbQuotes.quotes));
-        if (idbQuotes.fetchedAt) {
-          setLastQuotesSyncAt((prev) => prev ?? idbQuotes.fetchedAt);
+      const storedUid = activeUidRef.current;
+      const generation = accountGenerationRef.current;
+      if (loadingUidRef.current === storedUid && !hasStoredUserState(storedUid)) {
+        const idbState = await readUserStateFromIndexedDB(storedUid);
+        if (!cancelled && activeUidRef.current === storedUid &&
+            stateOwnerRef.current === storedUid && accountGenerationRef.current === generation &&
+            loadingUidRef.current === storedUid && discardUidRef.current !== storedUid) {
+          const recovered = { ...(idbState ?? stateRef.current), theme: 'light' as const };
+          stateRef.current = recovered;
+          skipDirtyRef.current = true;
+          loadingUidRef.current = null;
+          setState(recovered);
         }
       }
 
-      const storedUid = activeUidRef.current;
-      if (!hasStoredUserState(storedUid)) {
-        const idbState = await readUserStateFromIndexedDB(storedUid);
-        if (!cancelled && idbState && activeUidRef.current === storedUid) {
+      const idbQuotes = await readQuotesCacheFromIndexedDB();
+      if (!cancelled && idbQuotes && Object.keys(idbQuotes.quotes).length > 0) {
+        saveQuotesCache(idbQuotes.quotes, idbQuotes.fetchedAt);
+        if (loadingUidRef.current !== activeUidRef.current) {
           skipDirtyRef.current = true;
-          setState({ ...idbState, theme: 'light' });
+          setState((prev) => applyQuotesMapToState(prev, idbQuotes.quotes));
+        }
+        if (idbQuotes.fetchedAt) {
+          setLastQuotesSyncAt((prev) => prev ?? idbQuotes.fetchedAt);
         }
       }
     })();
@@ -396,6 +404,11 @@ function NiloAppShell() {
         if (previous.emailVerified !== true && fbUser.emailVerified) {
           void runCloudSync(fbUser.uid, true);
         }
+        return;
+      }
+      // An initial signed-out Firebase callback must not cancel local offline recovery.
+      if (!fbUser && (!authSessionRef.current || authSessionRef.current.provider === 'demo')) {
+        observedAuthUidRef.current = null;
         return;
       }
       observedAuthUidRef.current = fbUser?.uid ?? null;
