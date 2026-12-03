@@ -1,7 +1,8 @@
+import { requiresDatabaseTls, secureDatabaseUrl } from './connectionSecurity.ts';
 import 'dotenv/config';
 import { defineConfig } from 'drizzle-kit';
 
-const useSsl = process.env.SQL_SSL === 'true';
+const useSsl = requiresDatabaseTls(process.env.SQL_HOST ?? 'localhost', process.env);
 const databaseUrl = process.env.DATABASE_URL?.trim();
 
 export default defineConfig({
@@ -10,7 +11,7 @@ export default defineConfig({
   dialect: 'postgresql',
   dbCredentials: databaseUrl
     ? {
-        url: databaseUrl,
+        url: secureDatabaseUrl(databaseUrl, process.env),
       }
     : {
         host: process.env.SQL_HOST ?? 'localhost',
