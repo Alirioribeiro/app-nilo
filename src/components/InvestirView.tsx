@@ -607,12 +607,12 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[13px] font-medium text-white/85">
                 <TrendingUp size={20} strokeWidth={1.9} className="text-dourado" aria-hidden="true" />
-                <span>Patrimônio investido</span>
+                <span>{portfolio.missingQuoteTickers.length > 0 ? 'Patrimônio estimado (sem cotação)' : 'Patrimônio investido'}</span>
               </div>
               <ChevronRight size={20} className="text-white/80" aria-hidden="true" />
             </div>
             <p className="mt-2 text-[30px] sm:text-[34px] font-bold tracking-tight text-white nilo-numero leading-tight">
-              {formatBRL(portfolio.totalMarketValue, state.hideValues)}
+              {portfolio.missingQuoteTickers.length > 0 ? '≈ ' : ''}{formatBRL(portfolio.totalMarketValue, state.hideValues)}
             </p>
             <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 border border-white/20 px-3 py-1 text-[12px] font-semibold text-white nilo-numero">
               {isReturnPositive ? (
@@ -2074,10 +2074,10 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-white/80">
-                    Patrimônio da carteira
+                    {portfolio.missingQuoteTickers.length > 0 ? 'Patrimônio estimado — cotação indisponível' : 'Patrimônio da carteira'}
                   </p>
                   <p className="font-display text-2xl sm:text-3xl font-bold text-white nilo-numero mt-0.5">
-                    {formatBRL(portfolio.totalMarketValue, state.hideValues)}
+                    {portfolio.missingQuoteTickers.length > 0 ? '≈ ' : ''}{formatBRL(portfolio.totalMarketValue, state.hideValues)}
                   </p>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-white/85 mt-1 nilo-numero">
                     <span>Custo: {formatBRL(portfolio.totalInvested, state.hideValues)}</span>
@@ -2374,19 +2374,19 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                       </div>
                       <div className="text-right nilo-numero">
                         <p className="font-display text-base font-bold text-texto">
-                          {formatBRL(pos.currentValue, state.hideValues)}
+                          {pos.valuationEstimated ? '≈ ' : ''}{formatBRL(pos.currentValue, state.hideValues)}
                         </p>
                         <p
                           className={`text-xs font-bold inline-flex items-center justify-end gap-1 ${
                             isPosProfit ? 'text-positivo' : 'text-negativo'
                           }`}
                         >
-                          {isPosProfit ? (
+                          {pos.valuationEstimated ? <span>Sem cotação</span> : isPosProfit ? (
                             <ArrowUp size={12} aria-hidden="true" />
                           ) : (
                             <ArrowDown size={12} aria-hidden="true" />
                           )}
-                          <span>
+                          {!pos.valuationEstimated && <span>
                             {isPosProfit ? '+' : '−'}
                             {formatBRL(Math.abs(pos.profitLoss), state.hideValues)} (
                             {formatPercent(pos.profitLossPct, true, state.hideValues).replace(
@@ -2394,7 +2394,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                               '−'
                             )}
                             )
-                          </span>
+                          </span>}
                         </p>
                       </div>
                     </div>
