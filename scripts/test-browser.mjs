@@ -141,6 +141,54 @@ try {
     console.log('Design Lab: renderização, interação, botão desabilitado, toque e isolamento aprovados.');
   } finally { await labContext.close(); }
   await verifyAvatarAndNav();
+  // Guest fixture: use real form controls and confirm the saved records.
+  const corporateCtx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+  try {
+    const p=await corporateCtx.newPage();
+    await p.goto(base);
+    await p.evaluate(async ()=>{
+      const {saveUserState,createFreshAccountState,GUEST_UID}=await import('/src/services/storage.ts');
+      const s=createFreshAccountState('QA','');
+      s.portfolioTransactions=[{id:'form-buy',ticker:'ITSA4',type:'compra',quantity:100,unitPrice:10,costs:0,date:'2026-01-01'}];
+      saveUserState(GUEST_UID,s);
+    });
+    await p.reload();
+    await p.getByRole('navigation',{name:'Navegação inferior'}).getByRole('button',{name:'Investir',exact:true}).click();
+    await p.getByRole('tablist',{name:'Seções de Investir'}).getByRole('tab',{name:'Carteira',exact:true}).click();
+    await p.getByRole('tablist',{name:'Seções da Carteira'}).getByRole('tab',{name:'ativos',exact:true}).click();
+    const form=p.locator('form').filter({has:p.getByRole('heading',{name:'Registrar evento corporativo',exact:true})});
+    await form.getByLabel('Ativo',{exact:true}).selectOption('ITSA4');
+    const cases=[
+      ['desdobramento','2026-02-01',['2','1']],
+      ['grupamento','2026-03-01',['1','2']],
+      ['bonificacao','2026-04-01',['10','0']],
+      ['subscricao','2026-05-01',['10','8','0']],
+      ['amortizacao','2026-06-01',['50']]
+    ];
+    for(let i=0;i<cases.length;i++){
+      const [kind,date,values]=cases[i];
+      await form.getByLabel('Evento',{exact:true}).selectOption(kind);
+      await form.getByLabel('Data efetiva',{exact:true}).fill(date);
+      for(let k=0;k<values.length;k++)await form.locator('input[inputmode="decimal"]').nth(k).fill(values[k]);
+      await form.getByRole('button',{name:'Registrar evento',exact:true}).click();
+      await p.waitForFunction(({count,kind})=>{
+        const raw=localStorage.getItem('nilo_user_state_v1_guest_offline');
+        const events=raw?JSON.parse(raw).corporateActions:undefined;
+        return events?.length===count&&events[count-1].type===kind;
+      },{count:i+1,kind});
+    }
+    await p.reload();
+    const saved=await p.evaluate(async ()=>{
+      const {loadUserState,GUEST_UID}=await import('/src/services/storage.ts');
+      const {computePortfolioSummary}=await import('/src/utils/finance.ts');
+      const s=loadUserState(GUEST_UID);
+      const summary=computePortfolioSummary(s.assets,s.portfolioTransactions,s.dividends,undefined,s.corporateActions);
+      return {kinds:s.corporateActions.map(e=>e.type),quantity:summary.positions[0].quantity,cost:summary.totalInvested,error:summary.ledgerError};
+    });
+    assert.deepEqual(saved,{kinds:cases.map(c=>c[0]),quantity:120,cost:1030,error:null});
+    console.log('Cinco formulários corporativos: preenchimento, gravação, reabertura e recálculo aprovados.');
+  } finally {await corporateCtx.close();}
+
   // Real Chromium IndexedDB, separate disposable account keys.
   const offline = await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
   try {
