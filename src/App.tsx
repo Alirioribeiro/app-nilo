@@ -1,3 +1,4 @@
+import type { TickerCorporateAction } from './utils/portfolioLedger';
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, RefreshCw } from 'lucide-react';
 import { FEATURES } from './config/features';
@@ -925,13 +926,18 @@ function NiloAppShell() {
   };
 
   const handleAddPortfolioTx = (tx: Omit<PortfolioTransaction, 'id'>) => {
-    setState((prev) => ({
-      ...prev,
-      portfolioTransactions: [
-        ...prev.portfolioTransactions,
-        { ...tx, id: `ptx_${Date.now()}` },
-      ],
-    }));
+    const record={...tx,id:crypto.randomUUID()};
+    setState(prev=>{
+      const next={...prev,portfolioTransactions:[...prev.portfolioTransactions,record]};
+      return validateState(next)?next:prev;
+    });
+  };
+
+  const handleAddCorporateAction = (event: TickerCorporateAction) => {
+    setState(prev=>{
+      const next={...prev,corporateActions:[...(prev.corporateActions??[]),event]};
+      return validateState(next)?next:prev;
+    });
   };
 
   const handleAddDividend = (d: Omit<DividendRecord, 'id'>) => {
@@ -952,7 +958,7 @@ function NiloAppShell() {
     const portfolio = computePortfolioSummary(
       state.assets,
       state.portfolioTransactions,
-      state.dividends
+      state.dividends, undefined, state.corporateActions
     );
     const sharedAllocation = includeAllocation
       ? portfolio.allocationByClass.map((a) => ({ label: a.label, pct: a.pct }))
@@ -1542,6 +1548,7 @@ function NiloAppShell() {
                 onUpdateAsset={handleUpdateAsset}
                 onAddAsset={handleAddAsset}
                 onAddPortfolioTx={handleAddPortfolioTx}
+                onAddCorporateAction={handleAddCorporateAction}
                 onAddDividend={handleAddDividend}
                 onAddSnapshot={handleAddSnapshot}
                 onUpdateValuationSettings={(s: ValuationSettings) =>
