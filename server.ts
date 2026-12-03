@@ -651,124 +651,9 @@ async function startServer() {
     }
   });
 
-  app.get('/api/community/posts', readLimiter, optionalAuth, async (req: AuthenticatedRequest, res) => {
-    if (!isSqlConfigured) {
-      res.status(503).json({ error: 'Nuvem indisponível' });
-      return;
-    }
-    try {
-      const rows = await listCommunityPosts(req.user?.uid);
-      res.json({
-        posts: rows.map((r) => ({
-          id: `db_${r.id}`,
-          dbId: r.id,
-          authorName: r.authorName,
-          authorHandle: 'Investidor autenticado',
-          isOfficial: false,
-          group: r.groupName,
-          createdAt: new Date(r.createdAt).toLocaleDateString('pt-BR'),
-          content: r.content,
-          likes: r.likes,
-          likedByMe: r.userLiked,
-          sharedAllocation: Array.isArray(r.sharedAllocationJson)
-            ? r.sharedAllocationJson
-            : undefined,
-          comments: [],
-        })),
-      });
-    } catch {
-      res.status(503).json({ error: 'Nuvem indisponível' });
-    }
-  });
-
-  app.post('/api/community/posts', writeLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
-    if (!isSqlConfigured) {
-      res.status(503).json({ error: 'Nuvem indisponível' });
-      return;
-    }
-    try {
-      const user = req.user!;
-      const parsed = CreatePostSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({
-          error: parsed.error.issues[0]?.message || 'Dados inválidos para publicação.',
-        });
-        return;
-      }
-
-      const { content, group, nickname, sharedAllocation } = parsed.data;
-
-      if (nickname && RESERVED_NAME_PATTERN.test(nickname)) {
-        res.status(400).json({ error: 'Apelido contém termo reservado.' });
-        return;
-      }
-
-      if (FORBIDDEN_POST_PATTERNS.some((rx) => rx.test(content))) {
-        res.status(400).json({
-          error:
-            'Publicação bloqueada pelas diretrizes de segurança do Nilo (sem promessas de retorno garantido, vendas ou dados sensíveis).',
-        });
-        return;
-      }
-
-      const authorName = resolveAuthorDisplayName(user.name, nickname);
-
-      const created = await createCommunityPost({
-        uid: user.uid,
-        email: user.email,
-        displayName: user.name,
-        authorName,
-        groupName: group,
-        content,
-        sharedAllocation: sharedAllocation ?? null,
-      });
-
-      res.status(201).json({
-        post: {
-          id: `db_${created.id}`,
-          dbId: created.id,
-          authorName: created.authorName,
-          authorHandle: 'Investidor autenticado',
-          isOfficial: false,
-          group: created.groupName,
-          createdAt: 'Agora',
-          content: created.content,
-          likes: created.likes,
-          likedByMe: false,
-          sharedAllocation: Array.isArray(created.sharedAllocationJson)
-            ? created.sharedAllocationJson
-            : undefined,
-          comments: [],
-        },
-      });
-    } catch {
-      res.status(503).json({ error: 'Nuvem indisponível' });
-    }
-  });
-
-  app.post('/api/community/posts/:id/like', likeLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
-    if (!isSqlConfigured) {
-      res.status(503).json({ error: 'Nuvem indisponível' });
-      return;
-    }
-    try {
-      const user = req.user!;
-      const rawId = String(req.params.id ?? '').replace(/^db_/, '');
-      const postId = Number(rawId);
-      if (!Number.isInteger(postId) || postId <= 0) {
-        res.status(400).json({ error: 'Identificador inválido.' });
-        return;
-      }
-      const desiredLiked = typeof req.body?.liked === 'boolean' ? req.body.liked : undefined;
-      const result = await setPostLike(user.uid, user.email, user.name, postId, desiredLiked);
-      if (!result) {
-        res.status(404).json({ error: 'Publicação não encontrada.' });
-        return;
-      }
-      res.json({ likes: result.likes, likedByMe: result.userLiked });
-    } catch {
-      res.status(503).json({ error: 'Nuvem indisponível' });
-    }
+  // Social archived: reject all community endpoints without touching stored records.
+  app.use('/api/community', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint não encontrado.' });
   });
 
   app.use('/api', (_req, res) => {
@@ -825,7 +710,7 @@ async function startServer() {
     console.log(`Nilo server listening on http://0.0.0.0:${PORT}`);
     if (!isSqlConfigured) {
       console.log(
-        '[Nilo] DATABASE_URL / SQL_HOST não configurado — operando em modo local (rotas /api/me/state e /api/community/* responderão 503 Nuvem indisponível).'
+        '[Nilo] DATABASE_URL / SQL_HOST não configurado — operando em modo local (rotas /api/me/state responderão 503 Nuvem indisponível).'
       );
     }
   });
