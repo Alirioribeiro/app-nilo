@@ -52,3 +52,30 @@ test('TLS: remote and production connections require certificate verification',(
  }
  assert.equal(new URL(secureDatabaseUrl('postgresql://test:fake@127.0.0.1/test',{})).searchParams.has('sslmode'),false);
 });
+
+
+test('integridade: conta nova e hidratação parcial não recebem dados demonstrativos', () => {
+ const s = createFreshAccountState('Teste','teste@example.invalid');
+ const partial = hydrateNiloState({profile:s.profile});
+ for (const state of [s,partial]) {
+   assert.equal(state.payslip.netSalary,0);
+   assert.equal(state.payslip.grossSalary,0);
+   assert.equal(state.profile.monthlyContributionGoal,0);
+   assert.equal(state.budget.overallLimit,0);
+   for (const key of ['transactions','goals','assets','portfolioTransactions','dividends','notifications','posts','otherAssets','portfolioSnapshots'] as const) assert.deepEqual(state[key],[]);
+   assert.equal(state.gamification.xp,0);
+   assert.equal(state.gamification.coins,0);
+ }
+});
+test('integridade: hidratação mantém valores e registros legítimos', () => {
+ const s = createFreshAccountState('Teste','teste@example.invalid');
+ s.payslip.netSalary=1875;
+ s.transactions=[{id:'real-test',title:'Despesa de teste',amount:73.5,type:'despesa',category:'Moradia',date:'2026-12-01',paid:true,recurring:false}];
+ const restored = hydrateNiloState(JSON.parse(JSON.stringify(s)));
+ assert.deepEqual(restored.transactions,s.transactions);
+ assert.equal(restored.payslip.netSalary,1875);
+ assert.equal(restored.profile.email,s.profile.email);
+ const second = createFreshAccountState('Outra conta','outra@example.invalid');
+ assert.deepEqual(second.transactions,[]);
+ assert.equal(second.payslip.netSalary,0);
+});
