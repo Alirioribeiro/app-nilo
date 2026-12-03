@@ -7,6 +7,7 @@ export PORT=3100
 export NILO_API_URL=http://127.0.0.1:3100
 export NODE_ENV=development
 export DISABLE_HMR=true
+export VITE_CLOUD_ENABLED=true
 npm run server:dev >/tmp/nilo-test-server.log 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -16,7 +17,7 @@ for i in $(seq 1 60); do
   sleep 1
 done
 curl -fsS "$NILO_API_URL/api/health" >/dev/null
-node --experimental-strip-types scripts/test-api.ts
+npx --no-install tsx scripts/test-api.ts
 node scripts/test-browser.mjs
 
 if [[ "${NILO_TEST_LIVE_QUOTES:-false}" == "true" ]]; then
