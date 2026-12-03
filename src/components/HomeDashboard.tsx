@@ -301,7 +301,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-2 text-[13px] font-medium text-superficie/85">
                   <TrendingUp size={22} className="text-dourado shrink-0" />
-                  <span>Patrimônio investido</span>
+                  <span>{portfolio.missingQuoteTickers.length > 0 ? 'Patrimônio estimado (sem cotação)' : 'Patrimônio investido'}</span>
                 </span>
                 <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-superficie/90">
                   <span>Carteira</span>
@@ -310,7 +310,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
 
               <p className="mt-2 text-[28px] sm:text-[34px] font-bold tracking-tight text-superficie nilo-numero leading-tight">
-                {formatBRL(portfolio.totalMarketValue, state.hideValues)}
+                {portfolio.missingQuoteTickers.length > 0 ? '≈ ' : ''}{formatBRL(portfolio.totalMarketValue, state.hideValues)}
               </p>
 
               <div className="mt-3 flex items-center justify-between gap-3">
