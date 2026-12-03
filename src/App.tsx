@@ -1530,6 +1530,7 @@ function NiloAppShell() {
 
             {activeTab === 'investir' && (
               <InvestirView
+                key={activeUid}
                 state={state}
                 subTab={investirSubTab}
                 selectedTicker={selectedTicker}
@@ -1546,6 +1547,7 @@ function NiloAppShell() {
                 onUpdateValuationSettings={(s: ValuationSettings) =>
                   setState((prev) => ({ ...prev, valuationSettings: s }))
                 }
+                onSaveAllocationTargets={(targets) => setState(prev => { const next={...prev,allocationTargets:targets}; return validateState(next) ? next : prev; })}
                 onUpdateWeights={(w: PrioritizationWeights) =>
                   setState((prev) => ({ ...prev, prioritizationWeights: w }))
                 }
