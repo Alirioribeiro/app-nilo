@@ -83,6 +83,33 @@ async function verifyAvatarAndNav() {
     await nav.getByRole('button', { name: 'Início', exact: true }).click();
     await photo.waitFor();
     console.log('Avatar e navegação Nilo 2.0 Signature validados no mobile.');
+
+    await nav.getByRole('button', { name: 'Finanças', exact: true }).click();
+    await p.getByRole('tab', { name: 'Movimentações', exact: true }).click();
+    const input = p.getByLabel('Selecionar arquivo CSV');
+    const file = {name:'extrato-teste.csv',mimeType:'text/csv',buffer:Buffer.from('data;descricao;valor;tipo;categoria\n01/12/2026;Mercado QA CEO-009;35,90;despesa;Alimentação')};
+    const imported = () => p.evaluate(async () => {
+      const { loadUserState, GUEST_UID } = await import('/src/services/storage.ts');
+      return loadUserState(GUEST_UID).transactions.filter(tx => tx.title === 'Mercado QA CEO-009');
+    });
+    await input.setInputFiles(file);
+    await p.getByText('1 novos • 0 possíveis duplicados excluídos • 0 inválidos',{exact:true}).waitFor();
+    const confirm = p.getByRole('button',{name:'Confirmar importação de 1 registros',exact:true});
+    assert.equal(await confirm.isEnabled(),false);
+    assert.equal((await imported()).length,0);
+    await p.getByRole('checkbox',{name:'Revisei os lançamentos, tipos e categorias.'}).check();
+    await confirm.click();
+    await p.waitForFunction(async () => {
+      const { loadUserState, GUEST_UID } = await import('/src/services/storage.ts');
+      return loadUserState(GUEST_UID).transactions.some(tx => tx.title === 'Mercado QA CEO-009' && tx.amount === 35.9);
+    });
+    assert.equal((await imported()).length,1);
+    await input.setInputFiles(file);
+    await p.getByText('0 novos • 1 possíveis duplicados excluídos • 0 inválidos',{exact:true}).waitFor();
+    assert.equal(await p.getByRole('button',{name:'Confirmar importação de 0 registros',exact:true}).isEnabled(),false);
+    assert.equal((await imported()).length,1);
+    console.log('CSV CEO-009: prévia, confirmação explícita, persistência local e reimportação sem duplicação validadas.');
+
   } finally {
     await mobile.close();
   }
