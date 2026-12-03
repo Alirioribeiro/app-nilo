@@ -141,6 +141,36 @@ try {
     console.log('Design Lab: renderização, interação, botão desabilitado, toque e isolamento aprovados.');
   } finally { await labContext.close(); }
   await verifyAvatarAndNav();
+
+  // E1-01/E1-03: regressão explícita de carteira sem ativos.
+  for (const width of [320, 390]) {
+    const emptyContext = await browser.newContext({
+      viewport: { width, height: 844 }, serviceWorkers: 'block',
+    });
+    try {
+      const p = await emptyContext.newPage();
+      const errors = [];
+      p.on('pageerror', error => errors.push(error.message));
+      await p.goto(base);
+      await p.evaluate(async () => {
+        const { saveUserState, createFreshAccountState, GUEST_UID } = await import('/src/services/storage.ts');
+        const state = createFreshAccountState('QA', '');
+        state.assets = [];
+        state.portfolioTransactions = [];
+        saveUserState(GUEST_UID, state);
+      });
+      await p.reload();
+      await p.getByRole('navigation', { name: 'Navegação inferior' }).getByRole('button', { name: 'Investir', exact: true }).click();
+      await p.getByRole('tablist', { name: 'Seções de Investir' }).getByRole('tab', { name: 'Carteira', exact: true }).click();
+      await p.getByText('Minha Carteira', { exact: true }).first().waitFor();
+      assert.equal(await p.getByText('Algo deu errado', { exact: false }).count(), 0);
+      assert.deepEqual(errors, [], 'Erros JavaScript na carteira vazia');
+      console.log('Carteira vazia validada em ' + width + ' px.');
+    } finally {
+      await emptyContext.close();
+    }
+  }
+
   // Guest fixture: use real form controls and confirm the saved records.
   const corporateCtx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
   try {
