@@ -205,7 +205,7 @@ export function startLocalProfileSession(
       ...existing.profile,
       name: cleanName,
       email: cleanEmail,
-      lgpdConsentAccepted: existing.profile.lgpdConsentAccepted === true,
+      lgpdConsentAccepted: hasCurrentPrivacyConsent(existing.profile),
       lgpdConsentDate: existing.profile.lgpdConsentDate,
     },
   };
@@ -236,12 +236,25 @@ export function mergeWidgets(saved?: DashboardWidgetConfig[]): DashboardWidgetCo
   return result;
 }
 
+export const PRIVACY_VERSION = 'nilo-privacy-v1';
+export function hasCurrentPrivacyConsent(profile: NiloAppState['profile']): boolean {
+  return profile.lgpdConsentAccepted === true &&
+    profile.lgpdConsentVersion === PRIVACY_VERSION &&
+    typeof profile.lgpdConsentDate === 'string' &&
+    Number.isFinite(Date.parse(profile.lgpdConsentDate));
+}
+export function updatePrivacyConsent(profile: NiloAppState['profile'], accepted: boolean, now = new Date()): NiloAppState['profile'] {
+  return { ...profile, lgpdConsentAccepted: accepted,
+    lgpdConsentDate: accepted ? now.toISOString() : undefined,
+    lgpdConsentVersion: accepted ? PRIVACY_VERSION : undefined };
+}
+
 export function hydrateNiloState(parsed: Partial<NiloAppState>): NiloAppState {
   return {
     ...INITIAL_STATE,
     ...parsed,
     widgets: mergeWidgets(parsed.widgets),
-    profile: { ...INITIAL_STATE.profile, ...parsed.profile },
+    profile: { ...INITIAL_STATE.profile, ...parsed.profile, lgpdConsentAccepted: hasCurrentPrivacyConsent({ ...INITIAL_STATE.profile, ...parsed.profile }) },
     payslip: { ...INITIAL_STATE.payslip, ...parsed.payslip },
     budget: { ...INITIAL_STATE.budget, ...parsed.budget },
     transactions: Array.isArray(parsed.transactions) ? parsed.transactions : INITIAL_STATE.transactions,
