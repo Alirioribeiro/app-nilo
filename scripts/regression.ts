@@ -288,3 +288,23 @@ test('conciliação cronológica: compra, desdobramento, venda e amortização',
  assert.equal(replayPortfolioLedger([],[split]).ok,false);
  assert.equal(purchase.quantity,100);
 });
+
+test('persistência de eventos: backup, conta nova, histórico inválido e recálculo',()=>{
+ const purchase={...tx('compra',100,'2026-01-01'),id:'persist-buy',ticker:'ITSA4',unitPrice:10,costs:0};
+ const split:TickerCorporateAction={id:'persist-split',ticker:'ITSA4',date:'2026-02-01',type:'desdobramento',numerator:2,denominator:1};
+ const state={...freshAccount(),portfolioTransactions:[purchase],corporateActions:[split]};
+ const recovered=validateState(JSON.parse(JSON.stringify(state)));
+ assert.ok(recovered);
+ assert.deepEqual(recovered.corporateActions,[split]);
+ assert.deepEqual(freshAccount().corporateActions,[]);
+ const summary=computePortfolioSummary([],recovered.portfolioTransactions,[],undefined,recovered.corporateActions);
+ assert.equal(summary.ledgerError,null);
+ assert.equal(summary.positions[0].quantity,200);
+ assert.equal(summary.positions[0].avgPrice,5);
+ assert.equal(summary.totalInvested,1000);
+ assert.equal(validateState({...state,corporateActions:[split,split]}),null);
+ assert.equal(validateState({...state,corporateActions:[{...split,numerator:0}]}),null);
+ assert.equal(validateState({...state,corporateActions:[{...split,date:'2026-01-01'}]}),null);
+ assert.equal(validateState({...state,corporateActions:null}),null);
+ assert.ok(validateState({...state,corporateActions:undefined}));
+});
