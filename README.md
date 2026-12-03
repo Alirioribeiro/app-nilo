@@ -49,3 +49,5 @@ Configure as seguintes variáveis no seu ambiente (sem expor valores sensíveis)
    npm start
    ```
 4. Adicione as variáveis de ambiente necessárias no painel do Render.
+
+Use `/api/ready` no monitoramento para verificar a conexão com o PostgreSQL quando configurado. A rota retorna HTTP 503 se o banco estiver inacessível. Em modo local sem banco, retorna HTTP 200 com `dbConfigured: false`. A rota `/api/health` verifica se o servidor está respondendo.
