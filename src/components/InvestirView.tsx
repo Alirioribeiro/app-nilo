@@ -35,6 +35,7 @@ import {
   ValuationSettings,
 } from '../types/nilo';
 import {
+  calcDiscountedEquityCashFlow,
   computeMonthlyCashflow,
   computePortfolioSummary,
   evaluateAssetValuation,
@@ -53,6 +54,36 @@ import type { B3CatalogEntry } from '../data/b3Catalog';
 import { MARKET_QUOTES_ENABLED, searchB3Catalog } from '../services/cloud';
 import { AvatarPortrait } from './AvatarPortrait';
 import { useToast } from './ui/Toast';
+
+function ManualEquityDcf({ hideValues }: { hideValues: boolean }) {
+  const [flows, setFlows] = useState(['', '', '', '', '']);
+  const [discount, setDiscount] = useState('');
+  const [growth, setGrowth] = useState('');
+  const values = [...flows, discount, growth];
+  const complete = values.every(v => v.trim() !== '' && Number.isFinite(Number(v)));
+  const result = complete ? calcDiscountedEquityCashFlow(flows.map(Number), Number(discount), Number(growth)) : null;
+  return <section className="rounded-[16px] bg-superficie border border-divisor p-4 space-y-3">
+    <h3 className="font-bold text-texto">FCD manual — fluxo de caixa ao acionista</h3>
+    <p className="text-sm text-texto-secundario">Informe projeções anuais de caixa livre por ação, após dívida e reinvestimentos. Não utilize lucro contábil como substituto. Simulação educativa, não cotação de mercado.</p>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {flows.map((flow, i) => <label key={i} className="text-sm text-texto">Ano {i+1} — R$ por ação
+        <input type="number" step="any" value={flow} onChange={e => setFlows(prev => prev.map((v,j)=>j===i?e.target.value:v))} className="block w-full min-h-[44px] rounded-xl border border-divisor bg-fundo px-3"/>
+      </label>)}
+      <label className="text-sm text-texto">Custo de capital próprio (% a.a.)
+        <input type="number" step="any" value={discount} onChange={e=>setDiscount(e.target.value)} className="block w-full min-h-[44px] rounded-xl border border-divisor bg-fundo px-3"/>
+      </label>
+      <label className="text-sm text-texto">Crescimento terminal (% a.a.)
+        <input type="number" step="any" value={growth} onChange={e=>setGrowth(e.target.value)} className="block w-full min-h-[44px] rounded-xl border border-divisor bg-fundo px-3"/>
+      </label>
+    </div>
+    {result ? <div className="space-y-1 text-sm text-texto" aria-live="polite">
+      <p>Fluxos descontados: {formatBRL(result.presentValueFlows,hideValues)}</p>
+      <p>Valor terminal descontado: {formatBRL(result.presentValueTerminal,hideValues)}</p>
+      <p className="font-bold">Valor estimado por ação: {formatBRL(result.price,hideValues)}</p>
+      <p>Resultado independente de Bazin e Graham; não utilizado automaticamente no ranking.</p>
+    </div> : <p className="text-sm text-texto-secundario" aria-live="polite">{complete ? 'Premissas inválidas: o último fluxo deve ser positivo, a taxa de desconto positiva e superior ao crescimento terminal, que deve superar −100%.' : 'Preencha todos os campos para calcular.'}</p>}
+  </section>;
+}
 
 export type InvestirSubTab =
   | 'hub'
@@ -1780,6 +1811,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   ))}
                 </div>
               </div>
+              {(selectedAsset.assetClass === 'Ações' || selectedAsset.assetClass === 'Units') && !selectedAsset.isBankOrInsurer && <ManualEquityDcf key={selectedAsset.ticker} hideValues={state.hideValues} />}
             </div>
           )}
 
