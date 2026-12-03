@@ -451,6 +451,7 @@ export interface AporteCandidateScore {
   currentAllocationPct: number;
   suggestedShares: number;
   suggestedAmount: number;
+  projectedAllocationPct: number;
   reasons: string[];
   warnings: string[];
 }
@@ -626,6 +627,7 @@ export function scoreAssetsForAporte(
       currentAllocationPct,
       suggestedShares,
       suggestedAmount,
+      projectedAllocationPct: currentAllocationPct,
       reasons,
       warnings,
     };
@@ -636,17 +638,32 @@ export function scoreAssetsForAporte(
   const budgetCents = Math.min(Number.MAX_SAFE_INTEGER, Math.floor(cleanCash * 100 + 1e-8));
   let remainingCents = budgetCents;
   const allocatedTickers = new Set<string>();
+  const existingTotal = positions.reduce((sum,p)=>sum+safeNonNeg(p.currentValue,0),0);
+  const concentrationLimit = 0.25;
+  const uncertainPortfolio = positions.some(p=>p.valuationEstimated);
   for (const candidate of candidates) {
     if (allocatedTickers.has(candidate.asset.ticker)) continue;
     allocatedTickers.add(candidate.asset.ticker);
     if (candidate.valuation.verdict !== 'Oportunidade' && candidate.valuation.verdict !== 'Faixa aceitável') continue;
+    if (uncertainPortfolio) { candidate.warnings.push('Distribuição suspensa: carteira com cotação indisponível.'); continue; }
     if (candidate.currentAllocationPct >= 25) continue;
     const unitCents = Math.ceil(candidate.asset.price * 100 - 1e-8);
     if (!Number.isSafeInteger(unitCents) || unitCents < 1 || unitCents > remainingCents) continue;
-    candidate.suggestedShares = Math.floor(remainingCents / unitCents);
+    const held = positions.filter(p=>p.ticker===candidate.asset.ticker).reduce((sum,p)=>sum+safeNonNeg(p.currentValue,0),0);
+    // Conservative bound using only existing assets and this purchase, not unspent cash.
+    const capacity = existingTotal > 0 ? Math.max(0,(concentrationLimit*existingTotal-held)/(1-concentrationLimit)) : Infinity;
+    const maxCents = Math.min(remainingCents, Math.floor(capacity*100+1e-8));
+    candidate.suggestedShares = Math.floor(maxCents / unitCents);
+    if (existingTotal > 0 && maxCents < remainingCents) candidate.warnings.push('Limite conservador de 25% por ativo na carteira após o aporte.');
     const costCents = candidate.suggestedShares * unitCents;
     candidate.suggestedAmount = costCents / 100;
     remainingCents -= costCents;
+  }
+  const projectedTotal = existingTotal + (budgetCents - remainingCents)/100;
+  for (const candidate of candidates) {
+    const held = positions.filter(p=>p.ticker===candidate.asset.ticker).reduce((sum,p)=>sum+safeNonNeg(p.currentValue,0),0);
+    candidate.projectedAllocationPct = projectedTotal > 0 ? (held+candidate.suggestedAmount)/projectedTotal*100 : 0;
+    if (existingTotal === 0 && candidate.projectedAllocationPct > 25) candidate.warnings.push('Carteira inicial concentrada: simulação não assegura diversificação; avalie outras alternativas.');
   }
   return { reserveAlert, candidates, weightSum, allocatedCash: (budgetCents - remainingCents) / 100, remainingCash: remainingCents / 100 };
 }
