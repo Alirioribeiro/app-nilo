@@ -630,8 +630,8 @@ export const INITIAL_STATE: NiloAppState = {
     email: 'investidor@exemplo.local',
     objective: 'Estratégia híbrida',
     monthlyContributionGoal: 1200,
-    lgpdConsentAccepted: true,
-    lgpdConsentDate: TODAY,
+    lgpdConsentAccepted: false,
+    lgpdConsentDate: undefined,
   },
   widgets: DEFAULT_WIDGETS,
   payslip: {
@@ -1595,8 +1595,8 @@ export function createDemoState(): NiloAppState {
       email: 'demo@nilo.app.br',
       objective: 'Estratégia híbrida',
       monthlyContributionGoal: 2400,
-      lgpdConsentAccepted: true,
-      lgpdConsentDate: TODAY,
+      lgpdConsentAccepted: false,
+      lgpdConsentDate: undefined,
     },
     payslip: {
       referenceMonth: CURRENT_MONTH,
