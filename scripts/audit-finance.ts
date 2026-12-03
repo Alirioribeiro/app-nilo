@@ -295,6 +295,22 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   const empty = scoreAssetsForAporte([goodAsset],[],[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,0,8);
   assert.equal(empty.allocatedCash,0);
   assert.equal(empty.remainingCash,0);
+  const targetAssets=[goodAsset,{...goodAsset,ticker:'OUTR3',price:10}];
+  const simulateTargets=(targets:Record<string,number>)=>scoreAssetsForAporte(targetAssets,[],[],INITIAL_STATE.prioritizationWeights,INITIAL_STATE.valuationSettings,100,8,targets);
+  const targetPlan=simulateTargets({BOM3:40,OUTR3:60});
+  assert.equal(targetPlan.targetError,null);
+  assert.equal(targetPlan.candidates.find(c=>c.asset.ticker==='BOM3')?.suggestedAmount,40);
+  assert.equal(targetPlan.candidates.find(c=>c.asset.ticker==='OUTR3')?.suggestedAmount,60);
+  assert.equal(targetPlan.remainingCash,0);
+  for(const invalid of [{BOM3:70},{BOM3:-10,OUTR3:110},{DESCONHECIDO:100},{BOM3:NaN,OUTR3:100},{}]){
+    const rejected=simulateTargets(invalid);
+    assert.ok(rejected.targetError);
+    assert.equal(rejected.allocatedCash,0);
+    assert.equal(rejected.remainingCash,100);
+  }
+  const single=simulateTargets({BOM3:0,OUTR3:100});
+  assert.equal(single.candidates.find(c=>c.asset.ticker==='BOM3')?.suggestedShares,0);
+
   const existing = computePortfolioSummary(
     [goodAsset,{...goodAsset,ticker:'OUTR3',price:20}],
     [{id:'cap1',ticker:goodAsset.ticker,type:'compra',quantity:10,unitPrice:20,costs:0,date:'2026-01-01'},
