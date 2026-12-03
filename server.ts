@@ -592,10 +592,11 @@ async function startServer() {
       }
 
       const rawVersion = body.version ?? body.stateVersion;
-      const clientVersion =
-        typeof rawVersion === 'number' && Number.isInteger(rawVersion) && rawVersion >= 0
-          ? rawVersion
-          : undefined;
+      if (typeof rawVersion !== 'number' || !Number.isSafeInteger(rawVersion) || rawVersion < 0) {
+        res.status(400).json({ error: 'Versão obrigatória e inválida ou ausente.' });
+        return;
+      }
+      const clientVersion = rawVersion;
 
       const saved = await upsertUserStateByUid(
         user.uid,
