@@ -1292,5 +1292,6 @@ export function splitInstallmentsExactCents(totalReais: number, count: number): 
   return result;
 }
 
-
-
+export function formatSalaryCommitment(value: number | null, digits = 1): string {
+  return value !== null && Number.isFinite(value) ? formatNumber(value, digits) + '%' : 'Indisponível';
+}
