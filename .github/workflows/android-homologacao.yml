@@ -30,6 +30,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Preparar ferramentas do SDK Android
+        uses: android-actions/setup-android@v3
       - name: Instalar SDK Android 36
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - run: npm ci
