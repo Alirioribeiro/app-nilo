@@ -2,7 +2,7 @@ import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react
 import { ChevronLeft, RefreshCw } from 'lucide-react';
 import { FEATURES } from './config/features';
 import { inferAssetMetadataFromTicker } from './data/b3Catalog';
-import { DEFAULT_WIDGETS, INITIAL_STATE } from './data/initialState';
+import { DEFAULT_WIDGETS } from './data/initialState';
 import {
   getFirebaseAuthErrorMessage,
   isFirebaseConfigured,
@@ -1117,7 +1117,7 @@ function NiloAppShell() {
       authSessionRef.current = null;
       setAuthSession(null);
       skipDirtyRef.current = true;
-      setState(INITIAL_STATE);
+      setState({ ...loadUserState(GUEST_UID), theme: 'light' });
       setSyncMeta({ version: null, pending: false, conflict: false, lastSyncedAt: null });
       setSyncStatusMessage('');
       return true;
@@ -1127,7 +1127,7 @@ function NiloAppShell() {
     clearAuthSession();
     setAuthSession(null);
     skipDirtyRef.current = true;
-    setState(INITIAL_STATE);
+    setState(createFreshAccountState('Investidor', ''));
     return true;
   };
 
@@ -1633,7 +1633,7 @@ function NiloAppShell() {
                 onImportBackup={handleImportBackup}
                 onResetAllData={() => {
                   clearUserState(activeUid);
-                  setState(INITIAL_STATE);
+                  setState(createFreshAccountState(state.profile.name, state.profile.email));
                 }}
                 authUser={
                   authSession
