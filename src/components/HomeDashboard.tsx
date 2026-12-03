@@ -164,9 +164,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       computePortfolioSummary(
         state.assets,
         state.portfolioTransactions,
-        state.dividends
+        state.dividends, undefined, state.corporateActions
       ),
-    [state.assets, state.portfolioTransactions, state.dividends]
+    [state.assets, state.portfolioTransactions, state.dividends, state.corporateActions]
   );
 
   const firstName = formatCompactUserName(state.profile.name);
