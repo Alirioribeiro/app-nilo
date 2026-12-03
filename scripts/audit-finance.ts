@@ -206,10 +206,18 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   approxEqual(val.grahamPrice!, 30, 1e-6, 'Fórmula de Graham');
   // Bazin = 1.8 / 0.06 = 30
   approxEqual(val.bazinCeilingPrice!, 30, 1e-6, 'Preço-teto Bazin');
-  // DCF = (2 * 0.5 * 1.03) / (0.12 - 0.03) = 1.03 / 0.09 = 11.4444...
-  approxEqual(val.dcfPrice!, 1.03 / 0.09, 1e-4, 'FCD Gordon simplificado');
-  const expectedFair = (30 + 30 + 1.03 / 0.09) / 3;
-  approxEqual(val.fairPrice!, expectedFair, 1e-4, 'Preço justo médio');
+  // Gordon = (2 * 0.5 * 1.03) / (0.12 - 0.03)
+  approxEqual(val.gordonPrice!, 1.03 / 0.09, 1e-4, 'Gordon');
+  assert.equal(val.dcfPrice, null, 'FCD sem fluxos não pode ser estimado');
+  const expectedFair = 30;
+  assert.equal(val.referenceMethod, 'Bazin');
+  assert.equal(val.maxAcceptablePrice, expectedFair);
+  assert.equal(evaluateAssetValuation({...stockAsset,payout:undefined}, settings).gordonPrice,null);
+  assert.equal(evaluateAssetValuation({...stockAsset,payout:125}, settings).gordonPrice,null);
+  assert.equal(evaluateAssetValuation(stockAsset,{...settings,dcfGrowthRatePct:12}).gordonPrice,null);
+  assert.equal(evaluateAssetValuation({...stockAsset,assetClass:'ETFs'},settings).fairPrice,null);
+  assert.equal(evaluateAssetValuation({...stockAsset,assetClass:'FIIs',sustainableDividendPerShare:undefined,patrimonialValuePerShare:20},settings).fairPrice,null);
+  approxEqual(val.fairPrice!, expectedFair, 1e-4, 'Referência explícita Bazin');
   approxEqual(val.opportunityPrice!, expectedFair * 0.8, 1e-4, 'Margem de segurança 20%');
 
   const bankAsset: Asset = {
@@ -228,7 +236,7 @@ console.log('Iniciando auditoria automatizada do motor financeiro Nilo...');
   };
   const lossVal = evaluateAssetValuation(lossAsset, settings);
   assert.equal(lossVal.grahamPrice, null, 'LPA negativo invalida Graham');
-  assert.equal(lossVal.dcfPrice, null, 'LPA negativo invalida FCD');
+  assert.equal(lossVal.gordonPrice, null, 'LPA negativo invalida esta estimativa de Gordon');
 }
 
 // 4. Motor de Priorização de Aportes (ROE=0 / ROIC=0 / concentração / reserva)
