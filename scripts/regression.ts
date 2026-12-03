@@ -21,3 +21,21 @@ test('variação B3 utiliza o fechamento da sessão anterior, não o início do 
  assert.equal(dailyVariation(11,meta,[ts[2],ts[1],ts[0]],[11,10,8]),10);
  assert.equal(dailyVariation(11,{...meta,previousClose:10},[],[]),10);
 });
+
+
+// ALT-018.2: consent is explicit, versioned and never inherited by new accounts.
+import { createFreshAccountState, hydrateNiloState, hasCurrentPrivacyConsent, updatePrivacyConsent } from '../src/services/storage.ts';
+import { test as privacyTest } from 'node:test';
+import privacyAssert from 'node:assert/strict';
+privacyTest('privacy: new account, legacy consent, explicit acceptance and revocation', () => {
+ const first = createFreshAccountState('A','a@example.invalid');
+ const second = createFreshAccountState('B','b@example.invalid');
+ privacyAssert.equal(hasCurrentPrivacyConsent(first.profile),false);
+ const legacy = hydrateNiloState({...first,profile:{...first.profile,lgpdConsentAccepted:true,lgpdConsentDate:'2026-01-01'}});
+ privacyAssert.equal(hasCurrentPrivacyConsent(legacy.profile),false);
+ const accepted = updatePrivacyConsent(first.profile,true,new Date('2026-01-01T12:00:00Z'));
+ privacyAssert.equal(hasCurrentPrivacyConsent(accepted),true);
+ privacyAssert.equal(hasCurrentPrivacyConsent(hydrateNiloState({...first,profile:accepted}).profile),true);
+ privacyAssert.equal(hasCurrentPrivacyConsent(second.profile),false);
+ privacyAssert.equal(hasCurrentPrivacyConsent(updatePrivacyConsent(accepted,false)),false);
+});
