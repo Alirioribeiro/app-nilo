@@ -692,6 +692,12 @@ export function calcFisherRealRate(nominalAnnualPct: number, inflationAnnualPct:
   return ((1 + nom) / Math.max(0.01, 1 + inf) - 1) * 100;
 }
 
+// End-of-period annuity factors; formulas follow standard FV/PMT/PV conventions
+// documented by NumPy Financial and Financial. No third-party code or dependency.
+function annuityFutureFactor(rate: number, periods: number): number {
+  return rate === 0 ? periods : Math.expm1(periods * Math.log1p(rate)) / rate;
+}
+
 export function calcCompoundInterest(
   initialCapital: number,
   monthlyAporte: number,
@@ -705,10 +711,8 @@ export function calcCompoundInterest(
   const monthlyRate = Math.pow(1 + cleanRate / 100, 1 / 12) - 1;
   const months = cleanYears * 12;
 
-  let bal = initial;
-  for (let i = 0; i < months; i++) {
-    bal = bal * (1 + monthlyRate) + monthly;
-  }
+  const bal = initial * Math.exp(months * Math.log1p(monthlyRate)) +
+    monthly * annuityFutureFactor(monthlyRate, months);
   const totalInvested = initial + monthly * months;
   return {
     finalBalance: bal,
@@ -796,10 +800,7 @@ export function calcRequiredMonthlyAporte(
     return { requiredMonthly: 0, fvInitial };
   }
 
-  if (Math.abs(r) < 1e-9) {
-    return { requiredMonthly: remaining / n, fvInitial };
-  }
-  const factor = (Math.pow(1 + r, n) - 1) / r;
+  const factor = annuityFutureFactor(r, n);
   const requiredMonthly = factor > 0 ? remaining / factor : remaining / n;
   return { requiredMonthly, fvInitial };
 }
@@ -971,10 +972,8 @@ export function calcCashVsInstallments(
   const rM = Math.max(-0.99, safeNum(opportunityMonthlyRatePct, 0) / 100);
   const installmentValue = totalInst / count;
 
-  let pv = 0;
-  for (let k = 1; k <= count; k++) {
-    pv += installmentValue / Math.pow(1 + rM, k);
-  }
+  const pv = rM === 0 ? totalInst :
+    installmentValue * (-Math.expm1(-count * Math.log1p(rM)) / rM);
   const betterCash = cash <= pv;
   return {
     installmentValue,
