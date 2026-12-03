@@ -4,6 +4,8 @@ import { decodeCsvBytes, previewStatement, filterNewImportRows, MAX_IMPORT_BYTES
 import { INITIAL_STATE } from '../src/data/initialState.ts';
 import type { Asset, PortfolioTransaction, ValuationSettings } from '../src/types/nilo.ts';
 import {
+  calcRequiredMonthlyAporte,
+  calcCashVsInstallments,
   calcROIC,
   calcROE,
   calcPassiveIncomeCapital,
@@ -538,5 +540,28 @@ describe('CEO-009: extratos CSV locais', () => {
     assert.throws(()=>previewStatement(bytes('01/12/2026;"A;1;receita;Outros')));
     assert.throws(()=>previewStatement(new Uint8Array(MAX_IMPORT_BYTES+1)));
     assert.throws(()=>previewStatement(bytes(Array.from({length:1001},()=> '01/12/2026;A;1;receita;Outros').join('\n'))));
+  });
+});
+
+describe('CEO-010: comparação com NumPy Financial (FV, PMT e PV)', () => {
+  // Reference fixtures independently evaluated with numpy_financial, payments at period end.
+  // https://numpy.org/numpy-financial/latest/_api_stubs/numpy_financial.fv.html
+  const cases = [
+    {r:0, fv:2200, pmt:83.33333333333333, pv:1200},
+    {r:0.01, fv:2395.0753314516674, pmt:68.84878867834169, pv:1125.5077473484635},
+    {r:-0.005, fv:2109.1666686268613, pmt:90.64988715141357, pv:1239.9273394178242},
+  ];
+  for (const test of cases) {
+    it('taxa mensal ' + test.r, () => {
+      const annual = Math.expm1(12*Math.log1p(test.r))*100;
+      const close = (actual: number, expected: number) => assert.ok(Math.abs(actual-expected)<1e-6, actual+' != '+expected);
+      close(calcCompoundInterest(1000,100,annual,1).finalBalance,test.fv);
+      close(calcRequiredMonthlyAporte(2000,1000,1,annual).requiredMonthly,test.pmt);
+      close(calcCashVsInstallments(1000,1200,12,test.r*100).presentValue,test.pv);
+    });
+  }
+  it('taxa próxima de zero preserva os aportes sem cancelamento numérico', () => {
+    assert.ok(Math.abs(calcCompoundInterest(1000,100,1e-9,1).finalBalance-2200)<1e-5);
+    assert.ok(Math.abs(calcRequiredMonthlyAporte(2200,1000,1,1e-9).requiredMonthly-100)<1e-5);
   });
 });
