@@ -1714,8 +1714,9 @@ function NiloAppShell() {
                   ...prev.profile,
                   lgpdConsentAccepted: accepted,
                   lgpdConsentDate: accepted
-                    ? new Date().toISOString().slice(0, 10)
-                    : prev.profile.lgpdConsentDate,
+                    ? new Date().toISOString()
+                    : undefined,
+                  lgpdConsentVersion: accepted ? 'nilo-privacy-v1' : undefined,
                 },
               }))
             }
