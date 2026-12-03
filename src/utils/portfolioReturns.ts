@@ -63,3 +63,34 @@ export function calculateXirr(flows: readonly DatedCashFlow[]): number | null {
   const result=Math.expm1((lo+hi)/2);
   return Number.isFinite(result)&&result>-1?result:null;
 }
+
+/** Accumulate observed period returns as fractions. Caller must verify complete coverage. */
+export function compoundObservedReturns(rates: readonly number[]): number | null {
+  if (!rates.length || rates.some(r=>!Number.isFinite(r)||r < -1)) return null;
+  const factor=rates.reduce((acc,r)=>acc*(1+r),1);
+  return Number.isFinite(factor)?factor-1:null;
+}
+export interface ObservedPeriodReturn { startDate:string; endDate:string; returnFraction:number; }
+/** Reject mismatched periods instead of comparing annualized and accumulated rates. */
+export function comparePeriodReturns(portfolio: ObservedPeriodReturn, benchmark: ObservedPeriodReturn): {
+  differencePercentagePoints:number; relativeReturn:number|null
+}|null {
+  const start=utcDay(portfolio.startDate), end=utcDay(portfolio.endDate);
+  if(start===null||end===null||end<=start||portfolio.startDate!==benchmark.startDate||portfolio.endDate!==benchmark.endDate)return null;
+  const p=portfolio.returnFraction,b=benchmark.returnFraction;
+  if(!Number.isFinite(p)||!Number.isFinite(b)||p < -1||b < -1)return null;
+  const differencePercentagePoints=(p-b)*100;
+  const relative=b===-1?null:(1+p)/(1+b)-1;
+  if(!Number.isFinite(differencePercentagePoints)||(relative!==null&&!Number.isFinite(relative)))return null;
+  return {differencePercentagePoints,relativeReturn:relative};
+}
+/** Inflation-adjusted return using the Fisher identity over matching periods. */
+export function realPeriodReturn(portfolio: ObservedPeriodReturn,inflation: ObservedPeriodReturn):number|null {
+  return comparePeriodReturns(portfolio,inflation)?.relativeReturn ?? null;
+}
+/** Index return from observed positive closing levels, e.g. Ibovespa. */
+export function indexLevelReturn(start:number,end:number):number|null {
+  if(!Number.isFinite(start)||!Number.isFinite(end)||start<=0||end<0)return null;
+  const result=end/start-1;
+  return Number.isFinite(result)?result:null;
+}
