@@ -79,3 +79,32 @@ test('integridade: hidratação mantém valores e registros legítimos', () => {
  assert.deepEqual(second.transactions,[]);
  assert.equal(second.payslip.netSalary,0);
 });
+
+import { DEMO_UID, GUEST_UID, startDemoSession, startLocalProfileSession, loadUserState, saveUserState } from '../src/services/storage.ts';
+test('integridade: demonstração não sobrescreve perfil local nem legado', () => {
+ const original = Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+ const data = new Map<string,string>();
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+   getItem:(key:string)=>data.get(key)??null,
+   setItem:(key:string,value:string)=>{data.set(key,String(value));},
+   removeItem:(key:string)=>{data.delete(key);}
+ }});
+ try {
+   const local = startLocalProfileSession('Pessoa','pessoa@example.invalid');
+   assert.equal(local.session.uid,GUEST_UID);
+   local.state.payslip.netSalary=1830;
+   saveUserState(GUEST_UID,local.state);
+   const before=data.get('nilo_app_state_v1');
+   const demo=startDemoSession();
+   assert.equal(demo.session.uid,DEMO_UID);
+   assert.notEqual(demo.session.uid,local.session.uid);
+   assert.ok(demo.state.transactions.length>0);
+   assert.equal(data.get('nilo_app_state_v1'),before);
+   assert.equal(loadUserState(GUEST_UID).payslip.netSalary,1830);
+   assert.equal(startLocalProfileSession('Pessoa','pessoa@example.invalid').state.payslip.netSalary,1830);
+   assert.equal(loadUserState('new-real-account',true).transactions.length,0);
+ } finally {
+   if(original) Object.defineProperty(globalThis,'localStorage',original);
+   else Reflect.deleteProperty(globalThis,'localStorage');
+ }
+});
