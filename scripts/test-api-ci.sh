@@ -7,7 +7,7 @@ export PORT=3100
 export NILO_API_URL=http://127.0.0.1:3100
 export NODE_ENV=development
 export DISABLE_HMR=true
-npm run server:dev >/tmp/nilo-test-server.log 2>&1 &
+node --import tsx server.ts >/tmp/nilo-test-server.log 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 for i in $(seq 1 60); do
