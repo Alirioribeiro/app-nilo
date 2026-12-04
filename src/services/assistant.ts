@@ -180,7 +180,7 @@ export const localRuleBasedEngine = {
 
       return {
         title: 'Visão Geral da Sua Carteira',
-        text: `Você possui ${count} ativo(s) com patrimônio avaliado em ${formatBRL(total)}, com rentabilidade global estimada em ${formatPercent(retPct, true)} sobre o custo aportado.${posDetail}`,
+        text: `Você possui ${count} ativo(s) com patrimônio avaliado em ${formatBRL(total)}, com rentabilidade das posições abertas de ${formatPercent(retPct, true)} sobre o custo aportado.${posDetail}`,
         disclaimer: DISCLAIMER_FIXO,
         suggestedChips: [
           'Minha carteira está concentrada?',

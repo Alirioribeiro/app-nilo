@@ -426,13 +426,13 @@ export const CalculatorsPanel: React.FC<{
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <ResultCard
                 label="Valor presente das parcelas"
-                value={formatBRL(res.presentValue)}
-                sub={`Parcela: ${formatBRL(res.installmentValue)}`}
+                value={formatBRL(res.presentValue, hideValues)}
+                sub={`Parcela: ${formatBRL(res.installmentValue, hideValues)}`}
               />
               <ResultCard
                 label="Análise matemática"
-                value={res.betterCash ? 'À vista compensa mais' : 'Parcelado compensa mais'}
-                sub={`Diferença financeira: ${formatBRL(res.difference)}`}
+                value={res.difference === 0 ? 'Empate ao centavo' : res.betterCash ? 'À vista compensa mais' : 'Parcelado compensa mais'}
+                sub={`Diferença financeira: ${formatBRL(res.difference, hideValues)}`}
                 highlight
               />
             </div>

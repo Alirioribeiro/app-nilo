@@ -1,7 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, RefreshCw } from 'lucide-react';
 import { FEATURES } from './config/features';
-import { inferAssetMetadataFromTicker } from './data/b3Catalog';
 import { DEFAULT_WIDGETS, INITIAL_STATE } from './data/initialState';
 import {
   getFirebaseAuthErrorMessage,
@@ -74,7 +73,7 @@ import { BottomTabBar, DesktopTickerTape, TopHeader } from './components/HeaderA
 import { HomeDashboard } from './components/HomeDashboard';
 import type { InvestirSubTab } from './components/InvestirView';
 import type { MenuSubView } from './components/MenuView';
-import { OfflineBanner } from './components/PWAInstallButton';
+import { OfflineBanner } from './components/OfflineBanner';
 import { ToastProvider, useToast } from './components/ui/Toast';
 import { initGlobalErrorLogging } from './services/logger';
 
@@ -433,7 +432,11 @@ function NiloAppShell() {
     const isInitialMount = !hasMountedRef.current;
     hasMountedRef.current = true;
 
-    const timer = window.setTimeout(() => {
+    // Persist guest changes before a quick sign-in can cancel the save.
+    if (uid === GUEST_UID) {
+      saveUserState(uid, state);
+    }
+    const timer = uid === GUEST_UID ? undefined : window.setTimeout(() => {
       saveUserState(uid, state);
     }, 300);
 
@@ -531,6 +534,7 @@ function NiloAppShell() {
       const live = res.quote;
       if (!live) return false;
 
+      const { inferAssetMetadataFromTicker } = await import('./data/b3Catalog');
       const meta = inferAssetMetadataFromTicker(clean, live.name);
       const newAsset: Asset = {
         ticker: live.ticker,

@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import http from 'node:http';
 import path from 'node:path';
 import { z } from 'zod';
-import { isSqlConfigured } from './src/db/index.ts';
+import { isSqlConfigured, pool } from './src/db/index.ts';
 import {
   createCommunityPost,
   deleteUserAccountData,
@@ -477,6 +477,17 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'nilo', dbConfigured: isSqlConfigured });
+  });
+
+  app.get('/api/ready', readLimiter, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const probe = { text: 'SELECT 1', query_timeout: 2000 };
+      await pool?.query(probe);
+      res.json({ ok: true, dbConfigured: isSqlConfigured });
+    } catch {
+      res.status(503).json({ ok: false, dbConfigured: true });
+    }
   });
 
   app.get('/api/market/search', readLimiter, async (req, res) => {

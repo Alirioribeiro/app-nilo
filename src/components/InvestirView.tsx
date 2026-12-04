@@ -621,8 +621,9 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 <TrendingDown size={14} aria-hidden="true" />
               )}
               <span>
-                {formatPercent(portfolio.totalReturnPct, true, state.hideValues).replace(/^-/, '−')}{' '}
-                acumulado
+                {portfolio.positions.length > 0
+                  ? formatPercent(portfolio.totalReturnPct, true, state.hideValues).replace(/^-/, '−') + ' nas posições abertas'
+                  : 'Sem posições abertas'}
               </span>
             </div>
           </button>
@@ -634,7 +635,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                 key={label}
                 type="button"
                 onClick={onClick}
-                className="nilo-cartao nilo-botao p-3 flex flex-col items-center justify-center gap-2 min-h-[88px] hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
+                className="nilo-cartao nilo-botao min-w-0 px-1 py-3 flex flex-col items-center justify-center gap-2 min-h-[88px] hover:border-acao/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acao"
               >
                 <Icon
                   size={24}
@@ -642,7 +643,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   aria-hidden="true"
                   className={accentGold ? 'text-dourado-texto' : 'text-petroleo'}
                 />
-                <span className="text-[11.5px] font-semibold text-texto text-center leading-tight line-clamp-1">
+                <span className="text-[11.5px] font-semibold text-texto text-center leading-tight max-w-full wrap-anywhere">
                   {label}
                 </span>
               </button>
@@ -2089,10 +2090,9 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                         <ArrowDown size={12} aria-hidden="true" />
                       )}
                       <span>
-                        {formatPercent(portfolio.totalReturnPct, true, state.hideValues).replace(
-                          /^-/,
-                          '−'
-                        )}
+                        {portfolio.positions.length > 0
+                          ? formatPercent(portfolio.totalReturnPct, true, state.hideValues).replace(/^-/, '−') + ' nas posições abertas'
+                          : 'Sem posições abertas'}
                       </span>
                     </span>
                   </div>
@@ -2151,15 +2151,25 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                   </div>
                   <div className="rounded-[16px] bg-superficie border border-divisor p-4">
                     <p className="text-[11px] font-bold text-texto-secundario">
-                      Rentabilidade
+                      Rentabilidade das posições abertas
                     </p>
                     <div className="mt-1">
-                      <SignedPercentBadge
-                        value={portfolio.totalReturnPct}
-                        hideValues={state.hideValues}
-                        className="font-display text-lg sm:text-xl font-bold"
-                      />
+                      {portfolio.positions.length > 0 ? (
+                        <SignedPercentBadge
+                          value={portfolio.totalReturnPct}
+                          hideValues={state.hideValues}
+                          className="font-display text-lg sm:text-xl font-bold"
+                        />
+                      ) : (
+                        <span className="text-xs text-texto-secundario">Sem posições abertas</span>
+                      )}
                     </div>
+                  </div>
+                  <div className="rounded-[16px] bg-superficie border border-divisor p-4">
+                    <p className="text-[11px] font-bold text-texto-secundario">Resultado realizado</p>
+                    <p className="font-display text-lg sm:text-xl font-bold text-texto nilo-numero mt-1">
+                      {formatBRL(portfolio.realizedProfitLoss, state.hideValues)}
+                    </p>
                   </div>
                 </div>
               </div>

@@ -19,6 +19,7 @@ import {
   calcSecuredPut,
   calcTargetPriceForTargetYield,
   calcCompoundInterest,
+  calcCashVsInstallments,
   calcGrahamFairPrice,
   calcBazinCeilingPrice,
   getRecurrenceOccurrenceDate,
@@ -482,3 +483,25 @@ describe('7. Testes ALT-415 (Recorrência, Parcelamento em Centavos e Calculador
 
 
 
+
+
+describe('Precisão do motor financeiro', () => {
+  it('inclui todas as unidades que cabem no saldo e respeita saldo insuficiente', () => {
+    const asset = { ...INITIAL_STATE.assets[0], isIntegrated: true, assetClass: 'Ações' as const, price: 0.1 };
+    const score = (cash: number) => scoreAssetsForAporte(
+      [asset], [], [], INITIAL_STATE.prioritizationWeights, INITIAL_STATE.valuationSettings, cash, 6
+    ).candidates[0];
+
+    assert.equal(score(0.3).suggestedShares, 3);
+    assertApprox(score(0.3).suggestedAmount, 0.3);
+    assert.equal(score(0.29).suggestedShares, 2);
+  });
+
+  it('reconhece empate ao centavo em parcelas sem rendimento', () => {
+    const result = calcCashVsInstallments(100, 100, 12, 0);
+    assert.equal(result.difference, 0);
+    assert.equal(result.betterCash, true);
+    assert.equal(calcCashVsInstallments(100.01, 100, 12, 0).difference, 0.01);
+    assert.equal(calcCashVsInstallments(100.01, 100, 12, 0).betterCash, false);
+  });
+});

@@ -1,4 +1,4 @@
-import {
+import type {
   Asset,
   DividendRecord,
   NiloAppState,
@@ -40,6 +40,10 @@ export function formatPercent(value: number, withSign = false, hide = false): st
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}%`;
+}
+
+export function formatSalaryCommitment(value: number | null, digits = 1): string {
+  return value !== null && Number.isFinite(value) ? `${formatNumber(value, digits)}%` : 'Indisponível';
 }
 
 export function formatNumber(value: number, decimals = 2): string {
@@ -580,7 +584,12 @@ export function scoreAssetsForAporte(
       reasons.push(`Dividend Yield de ${formatNumber(asset.dy12m)}% em 12 meses.`);
     }
 
-    const suggestedShares = cleanCash >= asset.price ? Math.floor(cleanCash / asset.price) : 0;
+    const affordableShares = cleanCash / asset.price;
+    const nearestShares = Math.round(affordableShares);
+    // Restore whole-unit quotients displaced by floating-point rounding.
+    const suggestedShares = Math.abs(affordableShares - nearestShares) <= Number.EPSILON * affordableShares
+      ? nearestShares
+      : Math.floor(affordableShares);
     const suggestedAmount = suggestedShares * asset.price;
 
     return {
@@ -975,12 +984,13 @@ export function calcCashVsInstallments(
   for (let k = 1; k <= count; k++) {
     pv += installmentValue / Math.pow(1 + rM, k);
   }
-  const betterCash = cash <= pv;
+  const cashCents = Math.round(cash * 100);
+  const presentValueCents = Math.round(pv * 100);
   return {
     installmentValue,
     presentValue: pv,
-    betterCash,
-    difference: Math.abs(pv - cash),
+    betterCash: cashCents <= presentValueCents,
+    difference: Math.abs(presentValueCents - cashCents) / 100,
   };
 }
 
@@ -1032,7 +1042,7 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
     const maxPos = portfolio.positions[0];
     return {
       title: 'Leitura da Sua Carteira e Priorização de Aportes',
-      answer: `Seu patrimônio em carteira registrado está em ${formatBRL(portfolio.totalMarketValue)} (rentabilidade sobre custo de ${formatPercent(portfolio.totalReturnPct, true)}). ${maxPos ? `Maior posição atual: ${maxPos.ticker} (${formatNumber(maxPos.allocationPct, 1)}% da carteira). ` : ''}${top ? `No motor de pontuação configurável, ${top.asset.ticker} lidera atualmente com ${top.totalScore}/100 pontos (${top.valuation.verdict}).` : ''} ${ranking.reserveAlert ?? ''}`,
+      answer: `Seu patrimônio em carteira registrado está em ${formatBRL(portfolio.totalMarketValue)} (rentabilidade das posições abertas de ${formatPercent(portfolio.totalReturnPct, true)}). ${maxPos ? `Maior posição atual: ${maxPos.ticker} (${formatNumber(maxPos.allocationPct, 1)}% da carteira). ` : ''}${top ? `No motor de pontuação configurável, ${top.asset.ticker} lidera atualmente com ${top.totalScore}/100 pontos (${top.valuation.verdict}).` : ''} ${ranking.reserveAlert ?? ''}`,
       disclaimer,
     };
   }
