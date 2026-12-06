@@ -40,6 +40,7 @@ const fields: Record<string, Check> = {
  portfolioTransactions:arr(shape({id:str,ticker:str,type:one('compra','venda'),quantity:positive,unitPrice:positive,costs:nonneg,date})),
  dividends:arr(shape({id:str,ticker:str,amount:nonneg,date,kind:one('Dividendo','JCP','Rendimento FII')})),
  favorites:arr(str),radar:arr(str),pausedTickers:arr(str),blockedAuthors:arr(str),
+ portfolioDailyHistory:optional(arr(shape({date,marketValue:nonneg,cost:nonneg,netFlows:num}))),
  portfolioSnapshots:arr(shape({month:str,marketValue:nonneg,invested:nonneg})),
  posts:arr(shape({id:str,authorName:str,authorHandle:str,isOfficial:bool,group:str,createdAt:str,content:str,likes:nonneg,likedByMe:optional(bool),isLocalDraft:optional(bool),reported:optional(bool),sharedAllocation:optional(arr(shape({label:str,pct:nonneg}))),comments:arr(shape({id:str,author:str,text:str,createdAt:str,isLocal:optional(bool)}))})),
  notifications:arr(shape({id:str,category:str,title:str,message:str,timestamp:str,sourceNote:optional(str),read:bool})),

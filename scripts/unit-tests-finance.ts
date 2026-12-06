@@ -1,3 +1,5 @@
+import { getPortfolioHistory, recordDailyPortfolio } from "../src/utils/portfolioHistory.ts";
+import { fetchMarketBenchmarks } from "../src/services/marketBenchmarks.ts";
 import { planAllocation, triggerPriceAlerts } from "../src/utils/investmentPlans.ts";
 import { fixedBillEntries } from "../src/utils/fixedBills.ts";
 import { getBudgetWeek, sumCategorySpending } from "../src/utils/budgetSpending.ts";
@@ -814,4 +816,32 @@ it('dispara alerta uma vez e descarta cotação anterior, desatualizada ou de ou
   const triggered = triggerPriceAlerts([alert, daily], { ITSA4: quote }, '2026-05-11');
   assert.deepEqual(triggered.map((item) => item.triggerValue), [10.01, -3]);
   assert.deepEqual(triggerPriceAlerts(triggered, { ITSA4: quote }, '2026-05-11'), triggered);
+});
+
+it('registra uma posição por dia e separa aporte da rentabilidade histórica', () => {
+  const tx: PortfolioTransaction = { id: 'a', ticker: 'ITSA4', quantity: 100, unitPrice: 10, costs: 0, date: '2026-05-11', type: 'compra' };
+  const state = { ...INITIAL_STATE, assets: [{ ...ITSA4, price: 10 }], portfolioTransactions: [tx], dividends: [] };
+  const first = recordDailyPortfolio(state, '2026-05-11', new Set(['ITSA4']));
+  assert.equal(recordDailyPortfolio(first, '2026-05-11', new Set(['ITSA4'])), first);
+  const contribution = { ...tx, id: 'b', date: '2026-05-12', quantity: 20 };
+  const updated = { ...first, portfolioTransactions: [tx, contribution] };
+  assert.equal(recordDailyPortfolio(updated, '2026-05-12', new Set()), updated);
+  const second = recordDailyPortfolio(updated, '2026-05-12', new Set(['ITSA4']));
+  const history = getPortfolioHistory(second.portfolioDailyHistory ?? [], 30);
+  assert.deepEqual(history.map(({ marketValue, returnPct }) => [marketValue, returnPct]), [[1000, 0], [1200, 0]]);
+});
+
+it('compõe o CDI diário e calcula Ibovespa com os últimos fechamentos do período', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.startsWith('https://api.bcb.gov.br/')) return Response.json([{ valor: '0.05' }, { valor: '0.05' }]);
+    return Response.json({ chart: { result: [{
+      timestamp: [Date.parse('2026-05-11') / 1000, Date.parse('2026-05-13') / 1000],
+      indicators: { quote: [{ close: [100000, 101000] }] },
+    }] } });
+  });
+  const result = await fetchMarketBenchmarks('2026-05-11', '2026-05-13');
+  assert.ok(result);
+  assertApprox(result.cdiPct!, 0.100025, 1e-8); // 1,0005² − 1
+  assertApprox(result.ibovespaPct!, 1, 1e-8); // 101.000 ÷ 100.000 − 1
+  assert.equal(await fetchMarketBenchmarks('2026-02-30', '2026-05-13'), null);
 });

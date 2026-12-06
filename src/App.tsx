@@ -1,3 +1,4 @@
+import { recordDailyPortfolio } from './utils/portfolioHistory';
 import { triggerPriceAlerts } from './utils/investmentPlans';
 import { fixedBillEntries, FIXED_BILL_PREFIX } from './utils/fixedBills';
 import type { FixedBill } from './types/nilo';
@@ -516,10 +517,13 @@ function NiloAppShell() {
         setState((prev) => {
           const updated = applyQuotesMapToState(prev, result.quotes);
           const alerts = prev.priceAlerts ?? [];
-          const next = result.freshQuotes && result.fetchedAt
-            ? triggerPriceAlerts(alerts, result.freshQuotes, result.fetchedAt.slice(0, 10)) : alerts;
-          if (next.some((alert, index) => alert !== alerts[index])) return { ...updated, priceAlerts: next };
-          return updated;
+          if (!result.freshQuotes || !result.fetchedAt) return updated;
+          const date = result.fetchedAt.slice(0, 10);
+          const next = triggerPriceAlerts(alerts, result.freshQuotes, date);
+          const withAlerts = next.some((alert, index) => alert !== alerts[index]) ? { ...updated, priceAlerts: next } : updated;
+          const fresh = new Set(Object.entries(result.freshQuotes).filter(([, quote]) =>
+            !quote.stale && quote.updatedAt.startsWith(date + ' ')).map(([ticker]) => ticker));
+          return recordDailyPortfolio(withAlerts, date, fresh);
         });
       }
       if (result.fetchedAt) {

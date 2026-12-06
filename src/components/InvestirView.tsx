@@ -1,3 +1,4 @@
+import { PortfolioHistoryPanel } from './PortfolioHistoryPanel';
 import { AllocationPlan, PriceAlertsPanel } from './InvestmentPlans';
 import type { PriceAlert } from '../types/nilo';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -2074,6 +2075,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
       {subTab === 'carteira' && (
         <div className="space-y-4">
+          <PortfolioHistoryPanel snapshots={state.portfolioDailyHistory} hide={state.hideValues} />
           <AllocationPlan key={state.allocationTarget?.join(',')} target={state.allocationTarget} positions={portfolio.positions} hide={state.hideValues} onSave={onSaveAllocationTarget} />
 
           {/* Cartão de resumo da carteira em petróleo (#03454F) */}

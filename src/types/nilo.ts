@@ -360,6 +360,13 @@ export interface PriceAlert {
   triggerValue?: number;
 }
 
+export interface PortfolioDailySnapshot {
+  date: string;
+  marketValue: number;
+  cost: number;
+  netFlows: number;
+}
+
 export interface NiloAppState {
   version: number;
   theme: ThemeMode;
@@ -383,6 +390,7 @@ export interface NiloAppState {
   pausedTickers: string[];
   valuationSettings: ValuationSettings;
   prioritizationWeights: PrioritizationWeights;
+  portfolioDailyHistory?: PortfolioDailySnapshot[];
   portfolioSnapshots: { month: string; marketValue: number; invested: number }[];
   gamification: GamificationState;
   avatar: EquippedAvatar;
