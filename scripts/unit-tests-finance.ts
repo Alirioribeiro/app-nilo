@@ -834,6 +834,8 @@ it('registra uma posição por dia e separa aporte da rentabilidade histórica',
 it('compõe o CDI diário e calcula Ibovespa com os últimos fechamentos do período', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     if (url.startsWith('https://api.bcb.gov.br/')) return Response.json([{ valor: '0.05' }, { valor: '0.05' }]);
+    if (url.startsWith('https://query1.finance.yahoo.com/')) return new Response(null, { status: 429 });
+    assert.ok(url.startsWith('https://query2.finance.yahoo.com/'));
     return Response.json({ chart: { result: [{
       timestamp: [Date.parse('2026-05-11') / 1000, Date.parse('2026-05-13') / 1000],
       indicators: { quote: [{ close: [100000, 101000] }] },

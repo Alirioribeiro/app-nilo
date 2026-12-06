@@ -19,8 +19,11 @@ export async function fetchMarketBenchmarks(from: string, through: string): Prom
   const saved = cache.get(key);
   if (saved && saved.expires > Date.now()) return saved.value;
 
-  const request = async (url: string) => {
-    const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
+  const request = async (url: string, marketIndex = false) => {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(6000),
+      ...(marketIndex ? { headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' } } : {}),
+    });
     if (!response.ok) throw new Error('Série de mercado indisponível.');
     return response.json();
   };
@@ -33,7 +36,8 @@ export async function fetchMarketBenchmarks(from: string, through: string): Prom
   });
   const [cdi, ibovespa] = await Promise.allSettled([
     request('https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados?' + cdiQuery),
-    request('https://query1.finance.yahoo.com/v8/finance/chart/%5EBVSP?' + indexQuery),
+    request('https://query1.finance.yahoo.com/v8/finance/chart/%5EBVSP?' + indexQuery, true)
+      .catch(() => request('https://query2.finance.yahoo.com/v8/finance/chart/%5EBVSP?' + indexQuery, true)),
   ]);
 
   let cdiPct = null;
