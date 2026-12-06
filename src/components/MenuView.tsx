@@ -1,3 +1,4 @@
+import { downloadDataFile, exportTransactionsCsv, parseBackup } from '../utils/backup';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
@@ -47,7 +48,7 @@ import {
   StoreItem,
   UserProfile,
 } from '../types/nilo';
-import { formatBRL, getLevelInfo, validateBackupState } from '../utils/finance';
+import { formatBRL, getLevelInfo } from '../utils/finance';
 import { Avatar3DViewer } from './Avatar3DViewer';
 import { AvatarPortrait } from './AvatarPortrait';
 import { PWAInstallCard, useOnlineStatus } from './PWAInstallButton';
@@ -755,6 +756,13 @@ export const MenuView: React.FC<MenuViewProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => downloadDataFile(exportTransactionsCsv(state.transactions), 'text/csv;charset=utf-8', `nilo-transacoes-${new Date().toISOString().slice(0, 10)}.csv`)}
+                    className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold"
+                  >
+                    Exportar transações CSV
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => fileInputRef.current?.click()}
                     className="nilo-botao min-h-[44px] px-4 py-2 rounded-full bg-superficie-suave border border-borda-sutil text-petroleo text-xs font-bold flex items-center gap-1.5"
                   >
@@ -773,28 +781,18 @@ export const MenuView: React.FC<MenuViewProps> = ({
                       reader.onload = () => {
                         const rawJson = String(reader.result ?? '');
                         try {
-                          const parsed: unknown = JSON.parse(rawJson);
-                          const validation = validateBackupState(parsed);
-                          if (!validation.valid || !validation.state) {
-                            toast.error(
-                              'Arquivo inválido.',
-                              validation.error ?? 'O arquivo não é um backup válido do Nilo.'
-                            );
-                            return;
-                          }
-                          const st = validation.state;
+                          const { state: st, exportedAt } = parseBackup(rawJson);
                           const txCount = st.transactions?.length ?? 0;
                           const ptxCount = st.portfolioTransactions?.length ?? 0;
                           const goalCount = st.goals?.length ?? 0;
                           setPendingBackupConfirm({
                             rawJson,
-                            summary: `Este backup contém ${txCount} lançamentos, ${ptxCount} operações em carteira e ${goalCount} metas. A importação substituirá os dados atuais deste aparelho.`,
+                            summary: `${exportedAt ? 'Exportado em ' + new Date(exportedAt).toLocaleDateString('pt-BR') + '. ' : ''}Este backup contém ${txCount} lançamentos, ${ptxCount} operações em carteira e ${goalCount} metas. A importação substituirá os dados atuais e poderá sincronizá-los com sua conta. Exporte uma cópia do estado atual antes de continuar.`,
                           });
-                        } catch {
-                          toast.error(
-                            'Arquivo inválido.',
-                            'Não foi possível interpretar o arquivo JSON selecionado.'
-                          );
+                        } catch (error) {
+                          toast.error('Arquivo inválido.', error instanceof SyntaxError
+                            ? 'Não foi possível interpretar o arquivo JSON selecionado.'
+                            : error instanceof Error ? error.message : 'O arquivo é incompatível.');
                         }
                       };
                       reader.readAsText(file);

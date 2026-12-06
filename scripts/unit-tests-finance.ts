@@ -1,3 +1,4 @@
+import { exportTransactionsCsv, parseBackup, serializeBackup } from "../src/utils/backup.ts";
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { INITIAL_STATE } from '../src/data/initialState.ts';
@@ -731,5 +732,31 @@ describe('Saldo mensal e consumo por categoria', () => {
     ]);
     assertApprox(all[0].sharePct, 74.5049505, 1e-6); // 30,10 ÷ 40,40 × 100
     assert.deepEqual(fixed.filter(({ spent }) => spent > 0).map(({ category }) => category), ['Moradia']);
+  });
+});
+
+describe('Backup financeiro do Nilo', () => {
+  it('restaura operações e orçamento no formato versionado e aceita a exportação legada', () => {
+    const date = '2026-05-10T12:00:00.000Z';
+    const result = parseBackup(serializeBackup(INITIAL_STATE, date));
+    assert.equal(result.exportedAt, date);
+    assert.deepEqual(result.state.transactions, INITIAL_STATE.transactions);
+    assert.deepEqual(result.state.portfolioTransactions, INITIAL_STATE.portfolioTransactions);
+    assert.deepEqual(result.state.budget, INITIAL_STATE.budget);
+    assert.deepEqual(parseBackup(JSON.stringify(INITIAL_STATE)).state.assets, result.state.assets);
+  });
+
+  it('rejeita JSON corrompido, versão desconhecida e lançamentos inválidos', () => {
+    assert.throws(() => parseBackup('{'), SyntaxError);
+    assert.throws(() => parseBackup('{"format":"nilo-backup","version":99}'), /incompatível/);
+    const state = { ...INITIAL_STATE, transactions: [{ ...INITIAL_STATE.transactions[0], amount: -2 }] };
+    assert.throws(() => parseBackup(serializeBackup(state, '2026-05-10')), /dados inválidos/);
+  });
+
+  it('gera CSV de centavos em pt-BR e trata a descrição como texto', () => {
+    const csv = exportTransactionsCsv([{ ...INITIAL_STATE.transactions[0], title: '=1+1', amount: 12.34 }]);
+    assert.ok(csv.startsWith('\uFEFFData;'));
+    assert.ok(csv.includes('"\'=1+1"'));
+    assert.ok(csv.includes('"12,34"'));
   });
 });
