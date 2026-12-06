@@ -1,3 +1,5 @@
+import { estimateMonthlyEquityTax } from "../src/utils/monthlyEquityTax.ts";
+import { validateNewPortfolioOperation } from "../src/utils/finance.ts";
 import { addGoalContribution, calculateGoalProgress, undoGoalContribution } from "../src/utils/financialGoals.ts";
 import { getPortfolioHistory, recordDailyPortfolio } from "../src/utils/portfolioHistory.ts";
 import { fetchMarketBenchmarks } from "../src/services/marketBenchmarks.ts";
@@ -863,4 +865,26 @@ it('recalcula meta, preserva o aporte vinculado e mantém o histórico ao desfaz
   assert.deepEqual(reversed.contributions, [{ ...contribution, reversed: true }]);
   assert.equal(undoGoalContribution(reversed, contribution.id), reversed);
   assert.equal(addGoalContribution(reversed, contribution), reversed);
+});
+
+it('estima o IR só sobre o saldo tributável após perdas e IRRF', () => {
+  const input = { saleTotal: 20_000, netResult: 2000, previousLoss: 500, availableWithholding: 10 };
+  assert.equal(estimateMonthlyEquityTax(input)?.estimatedTax, 0);
+  assert.equal(estimateMonthlyEquityTax(input)?.compensatedLoss, 0);
+  const taxable = estimateMonthlyEquityTax({ ...input, saleTotal: 20_000.01 });
+  assert.deepEqual(taxable, { exemptGain: false, compensatedLoss: 500, taxableBase: 1500, usedWithholding: 10, estimatedTax: 215 });
+  assert.equal(estimateMonthlyEquityTax({ ...input, netResult: -200 })?.estimatedTax, 0);
+  assert.equal(estimateMonthlyEquityTax({ ...input, previousLoss: -1 }), null);
+});
+
+it('rejeita operações futuras, datas inválidas, quantidade zero, preço negativo e venda sem posição', () => {
+  const today = '2026-12-06';
+  const operation: PortfolioTransaction = { id: 'test', type: 'compra', date: today, ticker: 'ITSA4', unitPrice: 10, quantity: 10, costs: 0 };
+  assert.equal(validateNewPortfolioOperation(operation, [], today), null);
+  assert.match(validateNewPortfolioOperation({ ...operation, date: '2026-12-07' }, [], today) ?? '', /futuro/);
+  assert.match(validateNewPortfolioOperation({ ...operation, date: '2026-02-30' }, [], today) ?? '', /data válida/);
+  assert.ok(validateNewPortfolioOperation({ ...operation, quantity: 0 }, [], today));
+  assert.ok(validateNewPortfolioOperation({ ...operation, unitPrice: -1 }, [], today));
+  assert.ok(validateNewPortfolioOperation({ ...operation, type: 'venda' }, [], today));
+  assert.equal(validateNewPortfolioOperation({ ...operation, id: 'sell', type: 'venda', quantity: 4 }, [operation], today), null);
 });

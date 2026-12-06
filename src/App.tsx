@@ -38,7 +38,7 @@ import {
   Transaction,
   ValuationSettings,
 } from './types/nilo';
-import { computePortfolioSummary, getLevelInfo } from './utils/finance';
+import { computePortfolioSummary, getLevelInfo, validateNewPortfolioOperation } from './utils/finance';
 import { validateState } from './utils/stateValidation';
 import {
   AuthSession,
@@ -874,14 +874,19 @@ function NiloAppShell() {
     });
   };
 
-  const handleAddPortfolioTx = (tx: Omit<PortfolioTransaction, 'id'>) => {
+  const handleAddPortfolioTx = (tx: Omit<PortfolioTransaction, 'id'>): boolean => {
+    const entry = { ...tx, id: crypto.randomUUID() };
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+    const validation = validateNewPortfolioOperation(entry, stateRef.current.portfolioTransactions, today);
+    if (validation) {
+      toast.error('Operação não concluída.', validation);
+      return false;
+    }
     setState((prev) => ({
       ...prev,
-      portfolioTransactions: [
-        ...prev.portfolioTransactions,
-        { ...tx, id: `ptx_${Date.now()}` },
-      ],
+      portfolioTransactions: [...prev.portfolioTransactions, entry],
     }));
+    return true;
   };
 
   const handleAddDividend = (d: Omit<DividendRecord, 'id'>) => {
