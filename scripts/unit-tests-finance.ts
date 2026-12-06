@@ -592,3 +592,59 @@ describe('7. Testes ALT-415 (Recorrência, Parcelamento em Centavos e Calculador
 
 
 
+
+describe('Rentabilidade e orçamento das sugestões de aporte', () => {
+  it('mantém custo e rentabilidade com compras de quantidade zero ou inválida', () => {
+    const buy: PortfolioTransaction = {
+      id: 'buy', ticker: 'ITSA4', type: 'compra', quantity: 2,
+      unitPrice: 10, costs: 0, date: '2026-05-01',
+    };
+    for (const quantity of [0, -1, NaN, Infinity]) {
+      const invalidBuy = { ...buy, id: 'invalid', quantity, unitPrice: 500 };
+      const summary = computePortfolioSummary([{ ...ITSA4, price: 8 }], [buy, invalidBuy], [], '2026-05');
+
+      // R$ 16 de mercado − R$ 20 de custo = −R$ 4 (−20%).
+      assert.equal(summary.totalInvested, 20);
+      assert.equal(summary.totalProfitLoss, -4);
+      assert.equal(summary.totalReturnPct, -20);
+    }
+
+    const empty = computePortfolioSummary([ITSA4], [{ ...buy, quantity: 0 }], [], '2026-05');
+    assert.equal(empty.totalMarketValue, 0);
+    assert.equal(empty.totalProfitLoss, 0);
+    assert.equal(empty.totalReturnPct, 0);
+  });
+
+  const score = (cash: number) => scoreAssetsForAporte(
+    [{ ...ITSA4, price: 3.33 }, { ...WEGE3, price: 5.01 }], [], [],
+    INITIAL_STATE.prioritizationWeights, DEFAULT_VALUATION, cash, 8
+  );
+
+  it('sugere zero unidades quando o aporte é zero ou inválido', () => {
+    for (const cash of [0, -1, NaN, Infinity]) {
+      const { candidates } = score(cash);
+      assert.equal(candidates.length, 2);
+      for (const candidate of candidates) {
+        assert.equal(candidate.suggestedShares, 0);
+        assert.equal(candidate.suggestedAmount, 0);
+      }
+    }
+  });
+
+  it('mantém em caixa a sobra de cada alternativa de compra de unidades inteiras', () => {
+    const { candidates } = score(10);
+    const itsa = candidates.find((candidate) => candidate.asset.ticker === 'ITSA4');
+    const wege = candidates.find((candidate) => candidate.asset.ticker === 'WEGE3');
+    assert.ok(itsa && wege);
+
+    // Alternativa ITSA4: 3 × R$ 3,33 = R$ 9,99, sobra R$ 0,01.
+    assert.equal(itsa.suggestedShares, 3);
+    assert.ok(itsa.suggestedAmount <= 10);
+    assert.equal(Math.round((10 - itsa.suggestedAmount) * 100), 1);
+
+    // Alternativa WEGE3: 1 × R$ 5,01, sobra R$ 4,99.
+    assert.equal(wege.suggestedShares, 1);
+    assert.ok(wege.suggestedAmount <= 10);
+    assert.equal(Math.round((10 - wege.suggestedAmount) * 100), 499);
+  });
+});
