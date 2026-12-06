@@ -625,15 +625,15 @@ export function computeBudgetCategoryBreakdown(
   const totals: Record<string, number> = {};
   for (const cat of categories) totals[cat] = 0;
   for (const t of transactions) {
-    if (!t.date.startsWith(monthYYYYMM)) continue;
+    if (typeof t.date !== 'string' || !t.date.startsWith(monthYYYYMM)) continue;
     if (consumptionMode === 'despesa' && t.type === 'despesa') {
       if (expenseKindFilter === 'fixas' && !t.recurring) continue;
       if (expenseKindFilter === 'variaveis' && t.recurring) continue;
-      totals[t.category] = (totals[t.category] ?? 0) + t.amount;
+      totals[t.category] = (totals[t.category] ?? 0) + safeNonNeg(t.amount, 0);
     } else if (consumptionMode === 'receita' && t.type === 'receita') {
-      totals[t.category] = (totals[t.category] ?? 0) + t.amount;
+      totals[t.category] = (totals[t.category] ?? 0) + safeNonNeg(t.amount, 0);
     } else if (consumptionMode === 'aporte' && (t.type === 'aporte' || t.type === 'reserva')) {
-      totals[t.category] = (totals[t.category] ?? 0) + t.amount;
+      totals[t.category] = (totals[t.category] ?? 0) + safeNonNeg(t.amount, 0);
     }
   }
   const totalVal = Object.values(totals).reduce((a, b) => a + b, 0);

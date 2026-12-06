@@ -10,6 +10,7 @@ import {
   computePortfolioSummary,
   formatBRL,
   computeMonthlyCashflow,
+  computeBudgetCategoryBreakdown,
   evaluateAssetValuation,
   scoreAssetsForAporte,
   validatePortfolioSellTransactions,
@@ -687,5 +688,48 @@ describe('Simulação de juros compostos', () => {
     assert.equal(start.totalInvested, 300);
     assertApprox(end.totalInterest, 32.49125975, 1e-6);
     assertApprox(start.totalInterest, 35.81617235, 1e-6);
+  });
+});
+
+describe('Saldo mensal e consumo por categoria', () => {
+  const state: typeof INITIAL_STATE = {
+    ...INITIAL_STATE,
+    payslip: { ...INITIAL_STATE.payslip, referenceMonth: '2026-05', netSalary: 100, benefits: NaN, otherIncome: -4 },
+    transactions: [
+      { id: 'rent', title: 'Aluguel', type: 'despesa', category: 'Moradia', date: '2026-05-01', amount: 30.1, paid: true, recurring: true },
+      { id: 'food', title: 'Mercado', type: 'despesa', category: 'Alimentação', date: '2026-05-02', amount: 10.2, paid: false, recurring: false },
+      { id: 'food2', title: 'Feira', type: 'despesa', category: 'Alimentação', date: '2026-05-03', amount: 0.1, paid: true, recurring: false },
+      { id: 'income', title: 'Extra', type: 'receita', category: 'Outros', date: '2026-05-03', amount: 5.05, paid: true, recurring: false },
+      { id: 'aporte', title: 'Aporte', type: 'aporte', category: 'Investimentos', date: '2026-05-04', amount: 2.02, paid: true, recurring: false },
+      { id: 'other', title: 'Outro mês', type: 'despesa', category: 'Moradia', date: '2026-06-01', amount: 200, paid: true, recurring: false },
+    ],
+  };
+  const invalidAmounts = [-2, NaN, Infinity].map((amount, index) => ({
+    ...state.transactions[0], id: `invalid-${index}`, amount,
+  }));
+
+  it('calcula saldos previsto e realizado, neutraliza valores inválidos e exibe centavos', () => {
+    const summary = computeMonthlyCashflow({ ...state, transactions: [...state.transactions, ...invalidAmounts] }, '2026-05');
+
+    // Previsto: 105,05 − 40,40 − 2,02 = 62,63. Realizado: 105,05 − 30,20 − 2,02 = 72,83.
+    assertApprox(summary.expensesPlanned, 40.4, 1e-6);
+    assertApprox(summary.expensesRealized, 30.2, 1e-6);
+    assert.equal(formatBRL(summary.projectedBalance).replace(/\s+/g, ' '), 'R$ 62,63');
+    assert.equal(formatBRL(summary.realizedMovement).replace(/\s+/g, ' '), 'R$ 72,83');
+  });
+
+  it('agrupa despesas válidas em centavos e respeita o filtro de recorrência', () => {
+    const transactions = [...state.transactions, ...invalidAmounts];
+    const categories = ['Moradia', 'Alimentação'] as const;
+    const all = computeBudgetCategoryBreakdown(transactions, state.budget.categoryLimits, categories, '2026-05', 'despesa', 'todas');
+    const fixed = computeBudgetCategoryBreakdown(transactions, state.budget.categoryLimits, categories, '2026-05', 'despesa', 'fixas');
+
+    // Moradia: R$ 30,10. Alimentação: R$ 10,20 + R$ 0,10 = R$ 10,30.
+    assert.deepEqual(all.map(({ category, spent }) => [category, formatBRL(spent).replace(/\s+/g, ' ')]), [
+      ['Moradia', 'R$ 30,10'],
+      ['Alimentação', 'R$ 10,30'],
+    ]);
+    assertApprox(all[0].sharePct, 74.5049505, 1e-6); // 30,10 ÷ 40,40 × 100
+    assert.deepEqual(fixed.filter(({ spent }) => spent > 0).map(({ category }) => category), ['Moradia']);
   });
 });
