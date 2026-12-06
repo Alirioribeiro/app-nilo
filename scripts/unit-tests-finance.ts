@@ -1,3 +1,4 @@
+import { getBudgetWeek, sumCategorySpending } from "../src/utils/budgetSpending.ts";
 import { exportTransactionsCsv, parseBackup, serializeBackup } from "../src/utils/backup.ts";
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -759,4 +760,17 @@ describe('Backup financeiro do Nilo', () => {
     assert.ok(csv.includes('"\'=1+1"'));
     assert.ok(csv.includes('"12,34"'));
   });
+});
+
+it('separa pago e previsto e soma despesas numa semana entre dois meses', () => {
+  const week = getBudgetWeek('2026-05-01');
+  assert.deepEqual(week, { from: '2026-04-27', through: '2026-05-03' });
+  const entry = { ...INITIAL_STATE.transactions[0], type: 'despesa' as const, category: 'Alimentação' as const };
+  const totals = sumCategorySpending([
+    { ...entry, date: '2026-04-30', amount: 750, paid: true },
+    { ...entry, date: '2026-05-01', amount: 100, paid: false },
+    { ...entry, date: '2026-05-01', amount: NaN, paid: true },
+    { ...entry, date: '2026-05-04', amount: 999, paid: true },
+  ], week.from, week.through);
+  assert.deepEqual(totals.get('Alimentação'), { paidCents: 75000, plannedCents: 85000 });
 });

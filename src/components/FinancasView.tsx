@@ -1,3 +1,4 @@
+import { getBudgetWeek, sumCategorySpending } from '../utils/budgetSpending';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -226,6 +227,18 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
       })
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [state.transactions, selectedMonth, txFilter]);
+
+  const budgetToday = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  const budgetWeek = getBudgetWeek(budgetToday);
+  const monthlySpending = useMemo(() => sumCategorySpending(
+    state.transactions, `${selectedMonth}-01`, `${selectedMonth}-31`
+  ), [state.transactions, selectedMonth]);
+  const weeklySpending = useMemo(() => Array.from(sumCategorySpending(
+    state.transactions, budgetWeek.from, budgetToday
+  )).filter(([, amount]) => amount.paidCents > 0)
+    .sort(([, left], [, right]) => right.paidCents - left.paidCents),
+  [state.transactions, budgetWeek.from, budgetToday]);
+  const weeklyTotal = weeklySpending.reduce((sum, [, amount]) => sum + amount.paidCents, 0);
 
   const categoryBreakdown = useMemo(() => {
     const totals: Record<string, number> = {};
@@ -1445,6 +1458,17 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
             </label>
           </div>
 
+          <section className="nilo-cartao p-4 space-y-2" aria-label="Resumo semanal">
+            <h2 className="font-display text-sm font-extrabold text-petroleo">Resumo da semana atual</h2>
+            <p className="text-sm text-texto">Pago de {budgetWeek.from.split('-').reverse().join('/')} até hoje: {formatBRL(weeklyTotal / 100, state.hideValues)}</p>
+            {weeklySpending.length > 0 && (
+              <ul className="text-xs text-texto-secundario space-y-1">
+                {weeklySpending.slice(0, 3).map(([category, amount]) => (
+                  <li key={category}>{category} · {formatBRL(amount.paidCents / 100, state.hideValues)}</li>
+                ))}
+              </ul>
+            )}
+          </section>
           <div className="space-y-3">
             <h2 className="text-[15px] font-bold text-texto">
               Limites por categoria vs realizado/previsto
@@ -1452,9 +1476,11 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
             <div className="divide-y divide-borda-sutil lg:divide-y-0 lg:grid lg:grid-cols-2 lg:gap-3">
               {CATEGORIES.filter((c) => c !== 'Investimentos').map((cat) => {
                 const limit = state.budget.categoryLimits[cat] ?? 0;
-                const spent =
-                  categoryBreakdown.find((c) => c.category === cat)?.spent ?? 0;
+                const category = monthlySpending.get(cat);
+                const spent = (category?.paidCents ?? 0) / 100;
+                const planned = (category?.plannedCents ?? 0) / 100;
                 const pct = limit > 0 ? (spent / limit) * 100 : 0;
+                const atLimit = limit > 0 && pct >= 100;
                 const isNear = limit > 0 && pct >= state.budget.alertThresholdPercent;
                 const meta = CATEGORY_META[cat] ?? CATEGORY_META.Outros;
                 const CatIcon = meta.Icon;
@@ -1498,7 +1524,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                     <div className="h-1.5 rounded-full bg-divisor/50 overflow-hidden">
                       <div
                         className={`h-full rounded-full ${
-                          pct > 100
+                          atLimit
                             ? 'bg-negativo'
                             : isNear
                             ? 'bg-dourado'
@@ -1507,15 +1533,19 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                         style={{ width: `${Math.min(100, pct)}%` }}
                       />
                     </div>
-                    {isNear && (
+                    <p className="text-xs text-texto-secundario">
+                      Previsto {formatBRL(planned, state.hideValues)}
+                      {limit > 0 && ` · Restante ${formatBRL(Math.max(0, limit - spent), state.hideValues)}`}
+                    </p>
+                    {(atLimit || isNear) && (
                       <p
                         className={`text-[11px] font-semibold inline-flex items-center gap-1 ${
-                          pct > 100 ? 'text-negativo' : 'text-petroleo'
+                          atLimit ? 'text-negativo' : 'text-petroleo'
                         }`}
                       >
                         <AlertTriangle size={13} aria-hidden="true" />
                         <span>
-                          {pct > 100 ? 'Limite excedido' : 'Próximo do limite'} (
+                          {pct > 100 ? 'Limite excedido' : atLimit ? 'Limite atingido' : 'Próximo do limite'} (
                           {formatNumber(pct, 0)}%)
                         </span>
                       </p>
