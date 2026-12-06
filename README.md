@@ -26,14 +26,19 @@ Configure as seguintes variáveis no seu ambiente (sem expor valores sensíveis)
 - `ASSETLINKS_SHA256`
 
 ## Como Testar
-- **Compilação e Verificação de Tipos**:
-  ```bash
-  npm run build
-  ```
-- **Testes Unitários**:
-  ```bash
-  npm test
-  ```
+
+Após instalar as dependências com `npm ci`, use os seguintes comandos.
+
+| Comando | O que executa |
+| --- | --- |
+| `npm run test:finance` | Auditoria financeira e testes unitários da carteira, aportes, simuladores e orçamento |
+| `npm test` | Suíte financeira e testes de regressão |
+| `npm run lint` | Verificação estática de tipos |
+| `npm run build` | Roda `npm test` pelo script `prebuild` e compila somente se a suíte passar |
+
+Os casos financeiros usam dados fixos e rodam sem Firebase, banco ou cotações ao vivo.
+A CI e o comando de build do Render usam `npm run build`, que interrompe a
+compilação se algum teste falhar.
 
 ## Como Publicar no Render
 1. Conecte o repositório Git ao **Render** (Web Service).
