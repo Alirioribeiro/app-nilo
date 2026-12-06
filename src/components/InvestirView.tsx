@@ -47,7 +47,7 @@ import {
   scoreAssetsForAporte,
   validatePortfolioSellTransactions,
 } from '../utils/finance';
-import { CalculatorsPanel, CalculatorId } from './CalculatorsPanel';
+import type { CalculatorId } from './CalculatorsPanel';
 import { AllocationDonut, NILO_CHART_COLORS, TrendAreaChart } from './Charts';
 import { useOnlineStatus } from './PWAInstallButton';
 import { StrategiesPanel } from './StrategiesPanel';
@@ -56,6 +56,10 @@ import type { B3CatalogEntry } from '../data/b3Catalog';
 import { MARKET_QUOTES_ENABLED, searchB3Catalog } from '../services/cloud';
 import { AvatarPortrait } from './AvatarPortrait';
 import { useToast } from './ui/Toast';
+
+const CalculatorsPanel = React.lazy(() =>
+  import('./CalculatorsPanel').then((module) => ({ default: module.CalculatorsPanel }))
+);
 
 export type InvestirSubTab =
   | 'hub'
@@ -2714,7 +2718,9 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
       )}
 
       {subTab === 'calculadoras' && (
-        <CalculatorsPanel initialCalc={calcTarget} hideValues={state.hideValues} />
+        <React.Suspense fallback={<p role="status" className="p-4 text-sm text-texto-secundario">Carregando simuladores…</p>}>
+          <CalculatorsPanel initialCalc={calcTarget} hideValues={state.hideValues} />
+        </React.Suspense>
       )}
 
       {subTab === 'renda_variavel' && (

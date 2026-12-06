@@ -16,12 +16,12 @@ export type NiloMascotMood =
  * - nilo-signature-polegar.webp: uso exclusivo em login e boas-vindas.
  */
 export const NILO_MASCOT_ASSETS: Record<NiloMascotMood, string> = {
-  feliz: '/mascote/nilo-minimal-feliz.png',
+  feliz: '/mascote/nilo-minimal-feliz.webp',
   confiante: '/mascote/nilo-minimal-confiante.png',
   analitico: '/mascote/nilo-minimal-analitico.png',
   surpreso: '/mascote/nilo-minimal-surpreso.png',
   focado: '/mascote/nilo-minimal-focado.png',
-  conquista: '/mascote/nilo-minimal-conquista.png',
+  conquista: '/mascote/nilo-minimal-conquista.webp',
   polegar: '/mascote/nilo-signature-polegar.webp',
 };
 
