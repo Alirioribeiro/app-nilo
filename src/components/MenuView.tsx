@@ -1,3 +1,4 @@
+import { ImprovementsCenter } from './ImprovementsCenter';
 import { downloadDataFile, exportTransactionsCsv, parseBackup } from '../utils/backup';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -66,6 +67,7 @@ export type MenuSubView =
   | 'outros_bens'
   | 'configuracoes'
   | 'ajuda'
+  | 'melhorias'
   | 'legal';
 
 interface MenuViewProps {
@@ -914,6 +916,10 @@ export const MenuView: React.FC<MenuViewProps> = ({
     );
   }
 
+  if (effectiveSubView === 'melhorias') {
+    return <ImprovementsCenter />;
+  }
+
   if (effectiveSubView === 'ajuda') {
     return <HelpView state={state} />;
   }
@@ -1003,6 +1009,12 @@ export const MenuView: React.FC<MenuViewProps> = ({
       subtitle: 'Perfil, backup JSON e app offline',
       Icon: Settings,
       onClick: () => onChangeSubView('configuracoes'),
+    },
+    {
+      title: 'Central de Melhorias',
+      subtitle: 'Espaço de ideias e melhorias aplicadas',
+      Icon: Sparkles,
+      onClick: () => onChangeSubView('melhorias'),
     },
     {
       title: 'Ajuda e Suporte',

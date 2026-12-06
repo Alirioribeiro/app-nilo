@@ -709,6 +709,7 @@ function NiloAppShell() {
         outros_bens: 'Outros Bens',
         configuracoes: 'Configurações',
         ajuda: 'Ajuda e Suporte',
+        melhorias: 'Central de Melhorias',
         legal: 'Privacidade e Termos',
       };
       return {
