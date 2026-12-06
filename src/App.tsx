@@ -1,3 +1,4 @@
+import { triggerPriceAlerts } from './utils/investmentPlans';
 import { fixedBillEntries, FIXED_BILL_PREFIX } from './utils/fixedBills';
 import type { FixedBill } from './types/nilo';
 import { downloadDataFile, parseBackup, serializeBackup } from './utils/backup';
@@ -512,8 +513,14 @@ function NiloAppShell() {
     try {
       const result = await fetchQuotesWithCache(b3Tickers);
       if (result.quotes && Object.keys(result.quotes).length > 0) {
-        skipDirtyRef.current = true;
-        setState((prev) => applyQuotesMapToState(prev, result.quotes));
+        setState((prev) => {
+          const updated = applyQuotesMapToState(prev, result.quotes);
+          const alerts = prev.priceAlerts ?? [];
+          const next = result.freshQuotes && result.fetchedAt
+            ? triggerPriceAlerts(alerts, result.freshQuotes, result.fetchedAt.slice(0, 10)) : alerts;
+          if (next.some((alert, index) => alert !== alerts[index])) return { ...updated, priceAlerts: next };
+          return updated;
+        });
       }
       if (result.fetchedAt) {
         setLastQuotesSyncAt(result.fetchedAt);
@@ -1446,6 +1453,8 @@ function NiloAppShell() {
                 onUpdateValuationSettings={(s: ValuationSettings) =>
                   setState((prev) => ({ ...prev, valuationSettings: s }))
                 }
+                onSaveAllocationTarget={(allocationTarget) => setState((prev) => ({ ...prev, allocationTarget }))}
+                onUpdatePriceAlerts={(update) => setState((prev) => ({ ...prev, priceAlerts: update(prev.priceAlerts ?? []) }))}
                 onUpdateWeights={(w: PrioritizationWeights) =>
                   setState((prev) => ({ ...prev, prioritizationWeights: w }))
                 }

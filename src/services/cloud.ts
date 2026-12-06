@@ -222,6 +222,7 @@ export async function fetchQuotesWithCache(tickers: string[]): Promise<{
   message: string;
   quotes: Record<string, CachedQuoteEntry>;
   fetchedAt: string | null;
+  freshQuotes?: Record<string, CachedQuoteEntry>;
 }> {
   const cached = loadQuotesCache();
 
@@ -313,6 +314,7 @@ export async function fetchQuotesWithCache(tickers: string[]): Promise<{
     reason: 'ok',
     message: `Atualizado em ${fetchedAt}`,
     quotes: updatedCache.quotes,
+    freshQuotes,
     fetchedAt: updatedCache.fetchedAt,
   };
 }

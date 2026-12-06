@@ -1,3 +1,5 @@
+import { AllocationPlan, PriceAlertsPanel } from './InvestmentPlans';
+import type { PriceAlert } from '../types/nilo';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -81,6 +83,8 @@ interface InvestirViewProps {
   onAddDividend: (d: Omit<DividendRecord, 'id'>) => void;
   onAddSnapshot: (month: string, marketValue: number, invested: number) => void;
   onUpdateValuationSettings: (s: ValuationSettings) => void;
+  onSaveAllocationTarget: (target: number[]) => void;
+  onUpdatePriceAlerts: (update: (alerts: PriceAlert[]) => PriceAlert[]) => void;
   onUpdateWeights: (w: PrioritizationWeights) => void;
   quotesSyncing?: boolean;
   lastQuotesSyncAt?: string | null;
@@ -126,6 +130,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
   onAddDividend,
   onAddSnapshot,
   onUpdateValuationSettings,
+  onSaveAllocationTarget,
+  onUpdatePriceAlerts,
   onUpdateWeights,
   quotesSyncing = false,
   lastQuotesSyncAt = null,
@@ -1194,6 +1200,9 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
       )}
 
       {subTab === 'ficha' && selectedAsset && (
+        <PriceAlertsPanel key={selectedAsset.ticker} asset={selectedAsset} alerts={state.priceAlerts ?? []} onUpdate={onUpdatePriceAlerts} />
+      )}
+      {subTab === 'ficha' && selectedAsset && (
         <div className="space-y-4">
           <div className={`${cardSurface} space-y-4`}>
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -2065,6 +2074,8 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
 
       {subTab === 'carteira' && (
         <div className="space-y-4">
+          <AllocationPlan key={state.allocationTarget?.join(',')} target={state.allocationTarget} positions={portfolio.positions} hide={state.hideValues} onSave={onSaveAllocationTarget} />
+
           {/* Cartão de resumo da carteira em petróleo (#03454F) */}
           <div className="rounded-[16px] bg-petroleo text-white p-5 space-y-3 border border-petroleo-medio">
             <div className="flex flex-wrap items-center justify-between gap-4">

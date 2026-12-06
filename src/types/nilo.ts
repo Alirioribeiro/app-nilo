@@ -348,6 +348,18 @@ export interface FixedBill {
   muteReminder?: boolean;
 }
 
+export interface PriceAlert {
+  id: string;
+  ticker: string;
+  metric: 'price' | 'daily';
+  direction: 'above' | 'below';
+  target: number;
+  active: boolean;
+  startedAt: string;
+  triggeredAt?: string;
+  triggerValue?: number;
+}
+
 export interface NiloAppState {
   version: number;
   theme: ThemeMode;
@@ -357,6 +369,8 @@ export interface NiloAppState {
   payslip: PayslipData;
   transactions: Transaction[];
   fixedBills?: FixedBill[];
+  allocationTarget?: number[];
+  priceAlerts?: PriceAlert[];
   skippedFixedBills?: string[];
   budget: BudgetConfig;
   goals: FinancialGoal[];

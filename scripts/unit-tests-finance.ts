@@ -1,3 +1,4 @@
+import { planAllocation, triggerPriceAlerts } from "../src/utils/investmentPlans.ts";
 import { fixedBillEntries } from "../src/utils/fixedBills.ts";
 import { getBudgetWeek, sumCategorySpending } from "../src/utils/budgetSpending.ts";
 import { exportTransactionsCsv, parseBackup, serializeBackup } from "../src/utils/backup.ts";
@@ -788,4 +789,29 @@ it('gera uma conta fixa no último dia de fevereiro e respeita baixas e exclusõ
   assert.deepEqual(fixedBillEntries({ ...state, transactions: [paid] }, '2026-02'), []);
   assert.deepEqual(fixedBillEntries({ ...state, skippedFixedBills: [bill.id] }, '2026-02'), []);
   assert.equal(fixedBillEntries(state, '2026-03')[0].date, '2026-03-31');
+});
+
+it('aloca o novo aporte apenas em classes abaixo da meta e mantém os centavos restantes em caixa', () => {
+  const tx: PortfolioTransaction = { id: 'a', ticker: 'ITSA4', quantity: 100, unitPrice: 10, costs: 0, date: '2026-05-01', type: 'compra' };
+  const quoted = [{ ...ITSA4, price: 10 }];
+  const positions = computePortfolioSummary(quoted, [tx], [], '2026-05').positions;
+  const result = planAllocation(positions, [50, 30, 20, 0], 1000.01);
+  assert.deepEqual(result.groups.map(({ suggestion }) => suggestion), [0, 600, 400, 0]);
+  assert.equal(result.remaining, 0.01);
+  assert.equal(planAllocation(positions, [50, 30, 30, 0], 1000).valid, false);
+  assert.equal(planAllocation(computePortfolioSummary([], [tx], [], '2026-05').positions, [50, 30, 20, 0], 1000).remaining, 1000);
+});
+
+it('dispara alerta uma vez e descarta cotação anterior, desatualizada ou de outro dia', () => {
+  const alert = { id: '1', ticker: 'ITSA4', metric: 'price' as const, direction: 'above' as const, target: 10, active: true, startedAt: '2026-05-11 11:00' };
+  const daily = { ...alert, id: '2', metric: 'daily' as const, direction: 'below' as const, target: -2 };
+  const quote = { price: 10.01, dayChangePct: -3, updatedAt: '2026-05-11 11:15', stale: false };
+  const decide = (updatedAt: string, stale: boolean) =>
+    triggerPriceAlerts([alert], { ITSA4: { ...quote, updatedAt, stale } }, '2026-05-11')[0];
+  assert.equal(decide('2026-05-11 10:59', false), alert);
+  assert.equal(decide('2026-05-10 18:00', false), alert);
+  assert.equal(decide(quote.updatedAt, true), alert);
+  const triggered = triggerPriceAlerts([alert, daily], { ITSA4: quote }, '2026-05-11');
+  assert.deepEqual(triggered.map((item) => item.triggerValue), [10.01, -3]);
+  assert.deepEqual(triggerPriceAlerts(triggered, { ITSA4: quote }, '2026-05-11'), triggered);
 });
