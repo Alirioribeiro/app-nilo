@@ -648,3 +648,15 @@ describe('Rentabilidade e orçamento das sugestões de aporte', () => {
     assert.equal(Math.round((10 - wege.suggestedAmount) * 100), 499);
   });
 });
+
+it('sugere três unidades de R$ 0,10 com R$ 0,30 e preserva caixa abaixo do próximo centavo', () => {
+  const score = (cash: number) => scoreAssetsForAporte(
+    [{ ...ITSA4, price: 0.1 }], [], [], INITIAL_STATE.prioritizationWeights,
+    DEFAULT_VALUATION, cash, 8
+  ).candidates[0];
+
+  assert.equal(score(0.3).suggestedShares, 3);
+  assert.equal(score(0.3).suggestedAmount, 0.3);
+  assert.equal(score(0.299).suggestedShares, 2);
+  assert.equal(score(0.299).suggestedAmount, 0.2);
+});

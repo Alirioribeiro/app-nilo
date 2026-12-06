@@ -580,8 +580,15 @@ export function scoreAssetsForAporte(
       reasons.push(`Dividend Yield de ${formatNumber(asset.dy12m)}% em 12 meses.`);
     }
 
-    const suggestedShares = cleanCash >= asset.price ? Math.floor(cleanCash / asset.price) : 0;
-    const suggestedAmount = suggestedShares * asset.price;
+    const priceCents = Math.round(asset.price * 100);
+    const roundedCashCents = Math.round(cleanCash * 100);
+    const useCents = priceCents > 0 && priceCents / 100 === asset.price &&
+      Number.isSafeInteger(priceCents) && Number.isSafeInteger(roundedCashCents);
+    const cashCents = roundedCashCents / 100 > cleanCash ? roundedCashCents - 1 : roundedCashCents;
+    const suggestedShares = useCents
+      ? Math.floor(cashCents / priceCents)
+      : Math.floor(cleanCash / asset.price);
+    const suggestedAmount = useCents ? (suggestedShares * priceCents) / 100 : suggestedShares * asset.price;
 
     return {
       asset,
