@@ -8,6 +8,7 @@ import {
   calcPassiveIncomeCapital,
   calcFinancialIndependence,
   computePortfolioSummary,
+  formatBRL,
   computeMonthlyCashflow,
   evaluateAssetValuation,
   scoreAssetsForAporte,
@@ -117,6 +118,56 @@ describe('1. Preço Médio Ponderado (ITSA4 e WEGE3)', () => {
     assert.equal(summary.positions.length, 0, 'Posição totalmente vendida não deve permanecer aberta');
     assertApprox(summary.realizedProfitLoss, 200, 1e-6, 'Lucro realizado day-trade/mesma data ITSA4');
   });
+
+  it('reinicia o preço médio na recompra após venda total', () => {
+    const txs: PortfolioTransaction[] = [
+      { id: 'buy', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10, costs: 5, date: '2026-05-01' },
+      { id: 'sell', ticker: 'ITSA4', type: 'venda', quantity: 100, unitPrice: 12, costs: 3, date: '2026-05-02' },
+      { id: 'rebuy', ticker: 'ITSA4', type: 'compra', quantity: 40, unitPrice: 8, costs: 4, date: '2026-05-03' },
+    ];
+
+    const summary = computePortfolioSummary([ITSA4], txs, [], '2026-05');
+
+    // Venda: R$ 1.197 líquidos − R$ 1.005 de custo = R$ 192 realizados.
+    // Recompra: 40 × R$ 8 + R$ 4 = R$ 324, ou R$ 8,10 por ação.
+    assert.equal(summary.positions.length, 1);
+    assert.equal(summary.positions[0].quantity, 40);
+    assert.equal(summary.positions[0].avgPrice, 8.1);
+    assert.equal(summary.totalInvested, 324);
+    assertApprox(summary.realizedProfitLoss, 192, 1e-6);
+  });
+
+  it('ignora operações com quantidade zero, negativa ou não finita', () => {
+    const valid: PortfolioTransaction = {
+      id: 'valid', ticker: 'ITSA4', type: 'compra', quantity: 5,
+      unitPrice: 10, costs: 0, date: '2026-05-01',
+    };
+    for (const quantity of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const invalid = { ...valid, id: 'invalid', quantity, costs: 4 };
+      const summary = computePortfolioSummary([ITSA4], [valid, invalid], [], '2026-05');
+
+      // Só a compra válida de 5 × R$ 10 entra no custo.
+      assert.equal(summary.positions.length, 1);
+      assert.equal(summary.positions[0].quantity, 5);
+      assert.equal(summary.positions[0].avgPrice, 10);
+      assert.equal(summary.totalInvested, 50);
+    }
+  });
+
+  it('usa zero para preço ou custos inválidos no cálculo defensivo', () => {
+    const buy: PortfolioTransaction = {
+      id: 'buy', ticker: 'ITSA4', type: 'compra', quantity: 5,
+      unitPrice: 10, costs: 3, date: '2026-05-01',
+    };
+    for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const invalidPrice = computePortfolioSummary([ITSA4], [{ ...buy, unitPrice: invalid }], [], '2026-05');
+      const invalidCosts = computePortfolioSummary([ITSA4], [{ ...buy, costs: invalid }], [], '2026-05');
+
+      // Preço inválido: só entram R$ 3 de taxa. Taxa inválida: entram 5 × R$ 10.
+      assert.equal(invalidPrice.totalInvested, 3);
+      assert.equal(invalidCosts.totalInvested, 50);
+    }
+  });
 });
 
 describe('2. Patrimônio Total, Rentabilidade e Alocação (ITSA4, WEGE3 e Carteira Inicial)', () => {
@@ -181,6 +232,65 @@ describe('2. Patrimônio Total, Rentabilidade e Alocação (ITSA4, WEGE3 e Carte
 
     const sumClassPct = summary.allocationByClass.reduce((acc, c) => acc + c.pct, 0);
     assertApprox(sumClassPct, 100, 1e-4, 'Soma da alocação por classe = 100%');
+  });
+
+  it('estima pelo custo quando a cotação está indisponível e mantém a variação dos ativos cotados', () => {
+    const txs: PortfolioTransaction[] = [
+      { id: 'itsa', ticker: 'ITSA4', type: 'compra', quantity: 10, unitPrice: 9, costs: 2, date: '2026-05-01' },
+      { id: 'wege', ticker: 'WEGE3', type: 'compra', quantity: 2, unitPrice: 40, costs: 0, date: '2026-05-01' },
+    ];
+    const quotedAsset = { ...WEGE3, price: 44.3 };
+    const unavailableQuotes = [
+      [quotedAsset],
+      [quotedAsset, { ...ITSA4, price: Number.NaN }],
+    ];
+
+    for (const assets of unavailableQuotes) {
+      const summary = computePortfolioSummary(assets, txs, [], '2026-05');
+      const unquoted = summary.positions.find((position) => position.ticker === 'ITSA4');
+      assert.ok(unquoted);
+
+      // ITSA4: 10 × R$ 9 + R$ 2 = R$ 92 de custo, sem ganho imputado.
+      // WEGE3: 2 × R$ 44,30 = R$ 88,60. Total R$ 180,60, ganho R$ 8,60.
+      assertApprox(unquoted.currentValue, 92, 1e-6);
+      assertApprox(unquoted.profitLoss, 0, 1e-6);
+      assertApprox(summary.totalMarketValue, 180.6, 1e-6);
+      assertApprox(summary.totalProfitLoss, 8.6, 1e-6);
+      assertApprox(summary.totalReturnPct, 5, 1e-6); // R$ 8,60 ÷ R$ 172 = 5%
+    }
+  });
+
+  it('soma os valores das posições antes de arredondar o total exibido em centavos', () => {
+    const assets = [{ ...ITSA4, price: 10.004 }, { ...WEGE3, price: 20.004 }];
+    const txs: PortfolioTransaction[] = [
+      { id: 'itsa', ticker: 'ITSA4', type: 'compra', quantity: 1, unitPrice: 10, costs: 0, date: '2026-05-01' },
+      { id: 'wege', ticker: 'WEGE3', type: 'compra', quantity: 1, unitPrice: 20, costs: 0, date: '2026-05-01' },
+    ];
+
+    const summary = computePortfolioSummary(assets, txs, [], '2026-05');
+
+    // R$ 10,004 + R$ 20,004 = R$ 30,008, exibido como R$ 30,01.
+    assertApprox(summary.totalMarketValue, 30.008, 1e-6);
+    assert.equal(formatBRL(summary.totalMarketValue).replace(/\s+/g, ' '), 'R$ 30,01');
+  });
+
+  it('mantém ganho de mercado zero quando um aporte compra ações à mesma cotação', () => {
+    const assets = [{ ...ITSA4, price: 10 }];
+    const firstBuy: PortfolioTransaction = {
+      id: 'first', ticker: 'ITSA4', type: 'compra', quantity: 10,
+      unitPrice: 10, costs: 0, date: '2026-05-01',
+    };
+    const newBuy: PortfolioTransaction = { ...firstBuy, id: 'aporte', quantity: 5, date: '2026-05-02' };
+    const before = computePortfolioSummary(assets, [firstBuy], [], '2026-05');
+    const after = computePortfolioSummary(assets, [firstBuy, newBuy], [], '2026-05');
+
+    // Patrimônio e custo sobem de R$ 100 para R$ 150. A cotação permanece em R$ 10.
+    assert.equal(before.totalMarketValue, 100);
+    assert.equal(after.totalMarketValue, 150);
+    assert.equal(after.totalInvested, 150);
+    assert.equal(before.totalProfitLoss, 0);
+    assert.equal(after.totalProfitLoss, 0);
+    assert.equal(after.totalReturnPct, 0);
   });
 });
 
