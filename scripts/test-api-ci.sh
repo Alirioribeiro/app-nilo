@@ -16,7 +16,7 @@ for i in $(seq 1 60); do
   sleep 1
 done
 curl -fsS "$NILO_API_URL/api/health" >/dev/null
-node --experimental-strip-types scripts/test-api.ts
+./node_modules/.bin/tsx scripts/test-api.ts
 node scripts/test-browser.mjs
 
 if [[ "${NILO_TEST_LIVE_QUOTES:-false}" == "true" ]]; then
