@@ -230,7 +230,10 @@ try {
   await page.getByRole('button', { name: 'Abrir perfil e privacidade', exact: true }).click();
   await page.getByRole('button', { name: 'Conta e Sincronização', exact: true }).click();
   await page.getByRole('button', { name: 'Entrar com Google', exact: true }).waitFor();
-  assert.equal((await get(a.token)).state, null);
+  const deleted = await fetch(base + '/api/me/state', {
+    headers: { Authorization: `Bearer ${a.token}` },
+  });
+  assert.equal(deleted.status, 401);
 
   console.log(
     'Navegador: visitante, troca de contas, reenvio após HTTP 503, conflito, restauração e exclusão confirmada.'
