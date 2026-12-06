@@ -1,6 +1,7 @@
 import {
   Asset,
   DividendRecord,
+  ExpenseCategory,
   NiloAppState,
   PortfolioTransaction,
   PrioritizationWeights,
@@ -611,6 +612,39 @@ export function scoreAssetsForAporte(
 
   candidates.sort((a, b) => b.totalScore - a.totalScore);
   return { reserveAlert, candidates, weightSum };
+}
+
+export function computeBudgetCategoryBreakdown(
+  transactions: NiloAppState['transactions'],
+  categoryLimits: NiloAppState['budget']['categoryLimits'],
+  categories: readonly ExpenseCategory[],
+  monthYYYYMM: string,
+  consumptionMode: 'despesa' | 'receita' | 'aporte',
+  expenseKindFilter: 'todas' | 'fixas' | 'variaveis'
+) {
+  const totals: Record<string, number> = {};
+  for (const cat of categories) totals[cat] = 0;
+  for (const t of transactions) {
+    if (!t.date.startsWith(monthYYYYMM)) continue;
+    if (consumptionMode === 'despesa' && t.type === 'despesa') {
+      if (expenseKindFilter === 'fixas' && !t.recurring) continue;
+      if (expenseKindFilter === 'variaveis' && t.recurring) continue;
+      totals[t.category] = (totals[t.category] ?? 0) + t.amount;
+    } else if (consumptionMode === 'receita' && t.type === 'receita') {
+      totals[t.category] = (totals[t.category] ?? 0) + t.amount;
+    } else if (consumptionMode === 'aporte' && (t.type === 'aporte' || t.type === 'reserva')) {
+      totals[t.category] = (totals[t.category] ?? 0) + t.amount;
+    }
+  }
+  const totalVal = Object.values(totals).reduce((a, b) => a + b, 0);
+  return categories.map((cat) => ({
+    category: cat,
+    spent: totals[cat] ?? 0,
+    limit: categoryLimits[cat] ?? 0,
+    sharePct: totalVal > 0 ? ((totals[cat] ?? 0) / totalVal) * 100 : 0,
+  }))
+    .filter((c) => c.spent > 0 || (consumptionMode === 'despesa' && c.limit > 0))
+    .sort((a, b) => b.spent - a.spent);
 }
 
 export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string) {

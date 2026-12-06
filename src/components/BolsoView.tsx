@@ -34,7 +34,7 @@ import {
   Transaction,
   TransactionType,
 } from '../types/nilo';
-import { computeMonthlyCashflow, formatBRL, formatNumber } from '../utils/finance';
+import { computeBudgetCategoryBreakdown, computeMonthlyCashflow, formatBRL, formatNumber } from '../utils/finance';
 import { AllocationDonut } from './Charts';
 
 export type BolsoSubTab = 'visao' | 'holerite' | 'lancamentos' | 'orcamento' | 'metas';
@@ -223,31 +223,13 @@ export const BolsoView: React.FC<BolsoViewProps> = ({
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [state.transactions, selectedMonth, txFilter]);
 
-  const categoryBreakdown = useMemo(() => {
-    const totals: Record<string, number> = {};
-    for (const cat of CATEGORIES) totals[cat] = 0;
-    for (const t of state.transactions) {
-      if (!t.date.startsWith(selectedMonth)) continue;
-      if (consumptionMode === 'despesa' && t.type === 'despesa') {
-        if (expenseKindFilter === 'fixas' && !t.recurring) continue;
-        if (expenseKindFilter === 'variaveis' && t.recurring) continue;
-        totals[t.category] = (totals[t.category] ?? 0) + t.amount;
-      } else if (consumptionMode === 'receita' && t.type === 'receita') {
-        totals[t.category] = (totals[t.category] ?? 0) + t.amount;
-      } else if (consumptionMode === 'aporte' && (t.type === 'aporte' || t.type === 'reserva')) {
-        totals[t.category] = (totals[t.category] ?? 0) + t.amount;
-      }
-    }
-    const totalVal = Object.values(totals).reduce((a, b) => a + b, 0);
-    return CATEGORIES.map((cat) => ({
-      category: cat,
-      spent: totals[cat] ?? 0,
-      limit: state.budget.categoryLimits[cat] ?? 0,
-      sharePct: totalVal > 0 ? ((totals[cat] ?? 0) / totalVal) * 100 : 0,
-    }))
-      .filter((c) => c.spent > 0 || (consumptionMode === 'despesa' && c.limit > 0))
-      .sort((a, b) => b.spent - a.spent);
-  }, [state.transactions, state.budget.categoryLimits, selectedMonth, consumptionMode, expenseKindFilter]);
+  const categoryBreakdown = useMemo(
+    () => computeBudgetCategoryBreakdown(
+      state.transactions, state.budget.categoryLimits, CATEGORIES,
+      selectedMonth, consumptionMode, expenseKindFilter
+    ),
+    [state.transactions, state.budget.categoryLimits, selectedMonth, consumptionMode, expenseKindFilter]
+  );
 
   const budgetUsedPct =
     state.budget.overallLimit > 0
