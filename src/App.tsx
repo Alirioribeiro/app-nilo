@@ -247,8 +247,16 @@ function NiloAppShell() {
     syncInflightRef.current = true;
     try {
       if (forceFetch || meta.version === null || !meta.pending) {
+        const stateBeforeFetch = stateRef.current;
         const fetchRes = await fetchCloudState();
         if (activeUidRef.current !== uid) return;
+        // Uma edição pode ter ocorrido enquanto a consulta à nuvem estava em andamento.
+        const latestMeta = loadSyncMeta(uid);
+        meta = { ...latestMeta, pending: latestMeta.pending || stateRef.current !== stateBeforeFetch };
+        if (meta.conflict) {
+          setSyncStatusMessage('Conflito: alterações locais preservadas.');
+          return;
+        }
         if (!fetchRes.ok || !fetchRes.data) {
           setSyncStatusMessage(
             fetchRes.reason === 'offline'
@@ -433,13 +441,11 @@ function NiloAppShell() {
     const isInitialMount = !hasMountedRef.current;
     hasMountedRef.current = true;
 
-    const timer = window.setTimeout(() => {
-      saveUserState(uid, state);
-    }, 300);
+    saveUserState(uid, state);
 
     if (skipDirtyRef.current) {
       skipDirtyRef.current = false;
-      return () => window.clearTimeout(timer);
+      return;
     }
 
     if (!isInitialMount && isRealFirebaseUser && CLOUD_ENABLED) {
@@ -455,13 +461,8 @@ function NiloAppShell() {
         void runCloudSync(uid);
       }, 900);
 
-      return () => {
-        window.clearTimeout(timer);
-        window.clearTimeout(syncTimer);
-      };
+      return () => window.clearTimeout(syncTimer);
     }
-
-    return () => window.clearTimeout(timer);
   }, [activeUid, state, isRealFirebaseUser, runCloudSync]);
 
   // Flush imediato ao ocultar/fechar página + retry automático ao voltar online

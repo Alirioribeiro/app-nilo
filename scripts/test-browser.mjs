@@ -102,6 +102,45 @@ try {
   await shown().waitFor();
   assert.equal((await get(a.token)).state.hideValues, false);
 
+  // Uma alteração feita durante a leitura manual deve chegar à nuvem.
+  let releaseRead;
+  const readRelease = new Promise((resolve) => { releaseRead = resolve; });
+  const delayRead = async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    await readRelease;
+    await route.continue();
+  };
+  await page.route('**/api/me/state', delayRead);
+  try {
+    await page.getByRole('button', { name: 'Abrir perfil e privacidade', exact: true }).click();
+    await page.getByRole('button', { name: 'Conta Google & Nuvem', exact: true }).click();
+    const status = page.getByRole('status');
+    const reading = page.waitForRequest((request) =>
+      request.method() === 'GET' && new URL(request.url()).pathname === '/api/me/state'
+    );
+    await page.getByRole('button', { name: 'Sincronizar agora', exact: true }).click();
+    await reading;
+    await page.getByRole('button', { name: 'Fechar tela de conta' }).click();
+    await shown().click();
+    await status.filter({ hasText: 'Alterações pendentes.' }).waitFor();
+    const writing = page.waitForResponse((response) =>
+      response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/me/state'
+    );
+    releaseRead();
+    assert.equal((await writing).status(), 200);
+    await waitSynced();
+    assert.equal((await get(a.token)).state.hideValues, true);
+  } finally {
+    releaseRead();
+    await page.unroute('**/api/me/state', delayRead);
+  }
+  const resetPreference = page.waitForResponse((response) =>
+    response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/me/state'
+  );
+  await hidden().click();
+  assert.equal((await resetPreference).status(), 200);
+  await waitSynced();
+
   // Simula falha HTTP 503 repetida no PUT, restaura rede e valida reenvio automático
   let failures = 0;
   const block = async (route) => {
