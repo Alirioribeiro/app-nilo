@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite --port 3000 --host 0.0.0.0",
     "start": "NODE_ENV=production node server.js",
+    "prebuild": "npm test",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
     "preview": "vite preview --port 3000 --host 0.0.0.0",
     "cap:sync": "VITE_CAPACITOR=true npm run build && npx cap sync android",
@@ -19,7 +20,8 @@
     "server:build": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx scripts/audit-finance.ts && tsx scripts/unit-tests-finance.ts && tsx --test scripts/regression.ts",
+    "test": "npm run test:finance && npm run test:regression",
+    "test:finance": "tsx scripts/audit-finance.ts && npm run test:unit",
     "test:unit": "tsx scripts/unit-tests-finance.ts",
     "test:regression": "tsx --test scripts/regression.ts",
     "test:db": "tsx scripts/test-db.ts",

@@ -91,6 +91,7 @@ export interface Transaction {
   paid: boolean;
   recurring: boolean;
   isSubscription?: boolean;
+  fixedBillExpectedAmount?: number;
   notes?: string;
 }
 
@@ -335,6 +336,37 @@ export interface GamificationState {
   history: { id: string; label: string; xp: number; coins: number; date: string }[];
 }
 
+export interface FixedBill {
+  id: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  dueDay: number;
+  startsOn: string;
+  active: boolean;
+  paymentMethod?: string;
+  muteReminder?: boolean;
+}
+
+export interface PriceAlert {
+  id: string;
+  ticker: string;
+  metric: 'price' | 'daily';
+  direction: 'above' | 'below';
+  target: number;
+  active: boolean;
+  startedAt: string;
+  triggeredAt?: string;
+  triggerValue?: number;
+}
+
+export interface PortfolioDailySnapshot {
+  date: string;
+  marketValue: number;
+  cost: number;
+  netFlows: number;
+}
+
 export interface NiloAppState {
   version: number;
   theme: ThemeMode;
@@ -343,6 +375,10 @@ export interface NiloAppState {
   widgets: DashboardWidgetConfig[];
   payslip: PayslipData;
   transactions: Transaction[];
+  fixedBills?: FixedBill[];
+  allocationTarget?: number[];
+  priceAlerts?: PriceAlert[];
+  skippedFixedBills?: string[];
   budget: BudgetConfig;
   goals: FinancialGoal[];
   otherAssets: OtherAssetItem[];
@@ -354,6 +390,7 @@ export interface NiloAppState {
   pausedTickers: string[];
   valuationSettings: ValuationSettings;
   prioritizationWeights: PrioritizationWeights;
+  portfolioDailyHistory?: PortfolioDailySnapshot[];
   portfolioSnapshots: { month: string; marketValue: number; invested: number }[];
   gamification: GamificationState;
   avatar: EquippedAvatar;

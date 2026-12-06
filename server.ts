@@ -1,3 +1,4 @@
+import { fetchMarketBenchmarks } from './src/services/marketBenchmarks';
 import 'dotenv/config';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
@@ -503,6 +504,24 @@ async function startServer() {
       hasMore: start + limit < filtered.length,
       source: 'Diretório B3 + Yahoo Finance (sem recomendações)',
     });
+  });
+
+  app.get('/api/market/benchmarks', readLimiter, async (req, res) => {
+    const { from, through } = req.query;
+    if (typeof from !== 'string' || typeof through !== 'string') {
+      res.status(400).json({ error: 'Informe o período da comparação.' });
+      return;
+    }
+    try {
+      const result = await fetchMarketBenchmarks(from, through);
+      if (!result) {
+        res.status(400).json({ error: 'Período indisponível. Use um intervalo de até um ano.' });
+        return;
+      }
+      res.json(result);
+    } catch {
+      res.status(502).json({ error: 'Comparações indisponíveis.' });
+    }
   });
 
   app.get('/api/market/quotes', readLimiter, async (req, res) => {

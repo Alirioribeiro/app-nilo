@@ -36,8 +36,9 @@ try{
  assert.equal((await api(path,b.token,'DELETE')).status,200);
  assert.equal((await api('/api/community/posts',a.token)).data.posts.find((p:any)=>p.id===id).likes,0);
  assert.equal((await api(path,a.token,'DELETE')).status,200);
- assert.equal((await api(path,a.token)).data.state,null);
- assert.equal((await api(path,a.token,'PUT',{state:first,version:2})).status,409);
+ // O Firebase Emulator revoga o token da conta excluída.
+ assert.equal((await api(path,a.token)).status,401);
+ assert.equal((await api(path,a.token,'PUT',{state:first,version:2})).status,401);
  assert.ok(!(await api('/api/community/posts')).data.posts.some((p:any)=>p.id===id));
  console.log('API: autenticação simulada, isolamento, backup inválido, conflito 409, curtidas e cascata aprovados.');
 }finally{await Promise.all([api(path,a.token,'DELETE'),api(path,b.token,'DELETE')]);}

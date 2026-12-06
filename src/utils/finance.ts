@@ -1,6 +1,7 @@
 import {
   Asset,
   DividendRecord,
+  ExpenseCategory,
   NiloAppState,
   PortfolioTransaction,
   PrioritizationWeights,
@@ -40,6 +41,10 @@ export function formatPercent(value: number, withSign = false, hide = false): st
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}%`;
+}
+
+export function formatSalaryCommitment(value: number | null, digits = 1): string {
+  return value !== null && Number.isFinite(value) ? `${formatNumber(value, digits)}%` : 'Indisponível';
 }
 
 export function formatNumber(value: number, decimals = 2): string {
@@ -580,8 +585,15 @@ export function scoreAssetsForAporte(
       reasons.push(`Dividend Yield de ${formatNumber(asset.dy12m)}% em 12 meses.`);
     }
 
-    const suggestedShares = cleanCash >= asset.price ? Math.floor(cleanCash / asset.price) : 0;
-    const suggestedAmount = suggestedShares * asset.price;
+    const priceCents = Math.round(asset.price * 100);
+    const roundedCashCents = Math.round(cleanCash * 100);
+    const useCents = priceCents > 0 && priceCents / 100 === asset.price &&
+      Number.isSafeInteger(priceCents) && Number.isSafeInteger(roundedCashCents);
+    const cashCents = roundedCashCents / 100 > cleanCash ? roundedCashCents - 1 : roundedCashCents;
+    const suggestedShares = useCents
+      ? Math.floor(cashCents / priceCents)
+      : Math.floor(cleanCash / asset.price);
+    const suggestedAmount = useCents ? (suggestedShares * priceCents) / 100 : suggestedShares * asset.price;
 
     return {
       asset,
@@ -604,6 +616,39 @@ export function scoreAssetsForAporte(
 
   candidates.sort((a, b) => b.totalScore - a.totalScore);
   return { reserveAlert, candidates, weightSum };
+}
+
+export function computeBudgetCategoryBreakdown(
+  transactions: NiloAppState['transactions'],
+  categoryLimits: NiloAppState['budget']['categoryLimits'],
+  categories: readonly ExpenseCategory[],
+  monthYYYYMM: string,
+  consumptionMode: 'despesa' | 'receita' | 'aporte',
+  expenseKindFilter: 'todas' | 'fixas' | 'variaveis'
+) {
+  const totals: Record<string, number> = {};
+  for (const cat of categories) totals[cat] = 0;
+  for (const t of transactions) {
+    if (typeof t.date !== 'string' || !t.date.startsWith(monthYYYYMM)) continue;
+    if (consumptionMode === 'despesa' && t.type === 'despesa') {
+      if (expenseKindFilter === 'fixas' && !t.recurring) continue;
+      if (expenseKindFilter === 'variaveis' && t.recurring) continue;
+      totals[t.category] = (totals[t.category] ?? 0) + safeNonNeg(t.amount, 0);
+    } else if (consumptionMode === 'receita' && t.type === 'receita') {
+      totals[t.category] = (totals[t.category] ?? 0) + safeNonNeg(t.amount, 0);
+    } else if (consumptionMode === 'aporte' && (t.type === 'aporte' || t.type === 'reserva')) {
+      totals[t.category] = (totals[t.category] ?? 0) + safeNonNeg(t.amount, 0);
+    }
+  }
+  const totalVal = Object.values(totals).reduce((a, b) => a + b, 0);
+  return categories.map((cat) => ({
+    category: cat,
+    spent: totals[cat] ?? 0,
+    limit: categoryLimits[cat] ?? 0,
+    sharePct: totalVal > 0 ? ((totals[cat] ?? 0) / totalVal) * 100 : 0,
+  }))
+    .filter((c) => c.spent > 0 || (consumptionMode === 'despesa' && c.limit > 0))
+    .sort((a, b) => b.spent - a.spent);
 }
 
 export function computeMonthlyCashflow(state: NiloAppState, monthYYYYMM: string) {
@@ -694,22 +739,30 @@ export function calcFisherRealRate(nominalAnnualPct: number, inflationAnnualPct:
 
 export function calcCompoundInterest(
   initialCapital: number,
-  monthlyAporte: number,
+  monthlyAporte: number | readonly number[],
   annualRatePct: number,
-  years: number
+  years: number,
+  aporteTiming: 'inicio' | 'fim' = 'fim'
 ): { finalBalance: number; totalInvested: number; totalInterest: number } {
   const initial = safeNonNeg(initialCapital, 0);
-  const monthly = safeNonNeg(monthlyAporte, 0);
+  const schedule = typeof monthlyAporte === 'number' ? undefined : monthlyAporte;
+  const fixedAporte = safeNonNeg(monthlyAporte, 0);
   const cleanYears = Math.max(1, Math.round(safeNonNeg(years, 1)));
   const cleanRate = Math.max(-99, safeNum(annualRatePct, 0));
   const monthlyRate = Math.pow(1 + cleanRate / 100, 1 / 12) - 1;
   const months = cleanYears * 12;
 
   let bal = initial;
+  let variableContributions = 0;
   for (let i = 0; i < months; i++) {
-    bal = bal * (1 + monthlyRate) + monthly;
+    // A série começa no primeiro mês. Meses omitidos têm aporte zero.
+    const contribution = schedule ? safeNonNeg(schedule[i], 0) : fixedAporte;
+    if (schedule) variableContributions += contribution;
+    bal = aporteTiming === 'inicio'
+      ? (bal + contribution) * (1 + monthlyRate)
+      : bal * (1 + monthlyRate) + contribution;
   }
-  const totalInvested = initial + monthly * months;
+  const totalInvested = initial + (schedule ? variableContributions : fixedAporte * months);
   return {
     finalBalance: bal,
     totalInvested,

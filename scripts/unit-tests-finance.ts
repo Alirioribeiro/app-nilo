@@ -1,3 +1,9 @@
+import { getPortfolioHistory, recordDailyPortfolio } from "../src/utils/portfolioHistory.ts";
+import { fetchMarketBenchmarks } from "../src/services/marketBenchmarks.ts";
+import { planAllocation, triggerPriceAlerts } from "../src/utils/investmentPlans.ts";
+import { fixedBillEntries } from "../src/utils/fixedBills.ts";
+import { getBudgetWeek, sumCategorySpending } from "../src/utils/budgetSpending.ts";
+import { exportTransactionsCsv, parseBackup, serializeBackup } from "../src/utils/backup.ts";
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { INITIAL_STATE } from '../src/data/initialState.ts';
@@ -8,7 +14,9 @@ import {
   calcPassiveIncomeCapital,
   calcFinancialIndependence,
   computePortfolioSummary,
+  formatBRL,
   computeMonthlyCashflow,
+  computeBudgetCategoryBreakdown,
   evaluateAssetValuation,
   scoreAssetsForAporte,
   validatePortfolioSellTransactions,
@@ -117,6 +125,56 @@ describe('1. Preço Médio Ponderado (ITSA4 e WEGE3)', () => {
     assert.equal(summary.positions.length, 0, 'Posição totalmente vendida não deve permanecer aberta');
     assertApprox(summary.realizedProfitLoss, 200, 1e-6, 'Lucro realizado day-trade/mesma data ITSA4');
   });
+
+  it('reinicia o preço médio na recompra após venda total', () => {
+    const txs: PortfolioTransaction[] = [
+      { id: 'buy', ticker: 'ITSA4', type: 'compra', quantity: 100, unitPrice: 10, costs: 5, date: '2026-05-01' },
+      { id: 'sell', ticker: 'ITSA4', type: 'venda', quantity: 100, unitPrice: 12, costs: 3, date: '2026-05-02' },
+      { id: 'rebuy', ticker: 'ITSA4', type: 'compra', quantity: 40, unitPrice: 8, costs: 4, date: '2026-05-03' },
+    ];
+
+    const summary = computePortfolioSummary([ITSA4], txs, [], '2026-05');
+
+    // Venda: R$ 1.197 líquidos − R$ 1.005 de custo = R$ 192 realizados.
+    // Recompra: 40 × R$ 8 + R$ 4 = R$ 324, ou R$ 8,10 por ação.
+    assert.equal(summary.positions.length, 1);
+    assert.equal(summary.positions[0].quantity, 40);
+    assert.equal(summary.positions[0].avgPrice, 8.1);
+    assert.equal(summary.totalInvested, 324);
+    assertApprox(summary.realizedProfitLoss, 192, 1e-6);
+  });
+
+  it('ignora operações com quantidade zero, negativa ou não finita', () => {
+    const valid: PortfolioTransaction = {
+      id: 'valid', ticker: 'ITSA4', type: 'compra', quantity: 5,
+      unitPrice: 10, costs: 0, date: '2026-05-01',
+    };
+    for (const quantity of [0, -2, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const invalid = { ...valid, id: 'invalid', quantity, costs: 4 };
+      const summary = computePortfolioSummary([ITSA4], [valid, invalid], [], '2026-05');
+
+      // Só a compra válida de 5 × R$ 10 entra no custo.
+      assert.equal(summary.positions.length, 1);
+      assert.equal(summary.positions[0].quantity, 5);
+      assert.equal(summary.positions[0].avgPrice, 10);
+      assert.equal(summary.totalInvested, 50);
+    }
+  });
+
+  it('usa zero para preço ou custos inválidos no cálculo defensivo', () => {
+    const buy: PortfolioTransaction = {
+      id: 'buy', ticker: 'ITSA4', type: 'compra', quantity: 5,
+      unitPrice: 10, costs: 3, date: '2026-05-01',
+    };
+    for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const invalidPrice = computePortfolioSummary([ITSA4], [{ ...buy, unitPrice: invalid }], [], '2026-05');
+      const invalidCosts = computePortfolioSummary([ITSA4], [{ ...buy, costs: invalid }], [], '2026-05');
+
+      // Preço inválido: só entram R$ 3 de taxa. Taxa inválida: entram 5 × R$ 10.
+      assert.equal(invalidPrice.totalInvested, 3);
+      assert.equal(invalidCosts.totalInvested, 50);
+    }
+  });
 });
 
 describe('2. Patrimônio Total, Rentabilidade e Alocação (ITSA4, WEGE3 e Carteira Inicial)', () => {
@@ -181,6 +239,65 @@ describe('2. Patrimônio Total, Rentabilidade e Alocação (ITSA4, WEGE3 e Carte
 
     const sumClassPct = summary.allocationByClass.reduce((acc, c) => acc + c.pct, 0);
     assertApprox(sumClassPct, 100, 1e-4, 'Soma da alocação por classe = 100%');
+  });
+
+  it('estima pelo custo quando a cotação está indisponível e mantém a variação dos ativos cotados', () => {
+    const txs: PortfolioTransaction[] = [
+      { id: 'itsa', ticker: 'ITSA4', type: 'compra', quantity: 10, unitPrice: 9, costs: 2, date: '2026-05-01' },
+      { id: 'wege', ticker: 'WEGE3', type: 'compra', quantity: 2, unitPrice: 40, costs: 0, date: '2026-05-01' },
+    ];
+    const quotedAsset = { ...WEGE3, price: 44.3 };
+    const unavailableQuotes = [
+      [quotedAsset],
+      [quotedAsset, { ...ITSA4, price: Number.NaN }],
+    ];
+
+    for (const assets of unavailableQuotes) {
+      const summary = computePortfolioSummary(assets, txs, [], '2026-05');
+      const unquoted = summary.positions.find((position) => position.ticker === 'ITSA4');
+      assert.ok(unquoted);
+
+      // ITSA4: 10 × R$ 9 + R$ 2 = R$ 92 de custo, sem ganho imputado.
+      // WEGE3: 2 × R$ 44,30 = R$ 88,60. Total R$ 180,60, ganho R$ 8,60.
+      assertApprox(unquoted.currentValue, 92, 1e-6);
+      assertApprox(unquoted.profitLoss, 0, 1e-6);
+      assertApprox(summary.totalMarketValue, 180.6, 1e-6);
+      assertApprox(summary.totalProfitLoss, 8.6, 1e-6);
+      assertApprox(summary.totalReturnPct, 5, 1e-6); // R$ 8,60 ÷ R$ 172 = 5%
+    }
+  });
+
+  it('soma os valores das posições antes de arredondar o total exibido em centavos', () => {
+    const assets = [{ ...ITSA4, price: 10.004 }, { ...WEGE3, price: 20.004 }];
+    const txs: PortfolioTransaction[] = [
+      { id: 'itsa', ticker: 'ITSA4', type: 'compra', quantity: 1, unitPrice: 10, costs: 0, date: '2026-05-01' },
+      { id: 'wege', ticker: 'WEGE3', type: 'compra', quantity: 1, unitPrice: 20, costs: 0, date: '2026-05-01' },
+    ];
+
+    const summary = computePortfolioSummary(assets, txs, [], '2026-05');
+
+    // R$ 10,004 + R$ 20,004 = R$ 30,008, exibido como R$ 30,01.
+    assertApprox(summary.totalMarketValue, 30.008, 1e-6);
+    assert.equal(formatBRL(summary.totalMarketValue).replace(/\s+/g, ' '), 'R$ 30,01');
+  });
+
+  it('mantém ganho de mercado zero quando um aporte compra ações à mesma cotação', () => {
+    const assets = [{ ...ITSA4, price: 10 }];
+    const firstBuy: PortfolioTransaction = {
+      id: 'first', ticker: 'ITSA4', type: 'compra', quantity: 10,
+      unitPrice: 10, costs: 0, date: '2026-05-01',
+    };
+    const newBuy: PortfolioTransaction = { ...firstBuy, id: 'aporte', quantity: 5, date: '2026-05-02' };
+    const before = computePortfolioSummary(assets, [firstBuy], [], '2026-05');
+    const after = computePortfolioSummary(assets, [firstBuy, newBuy], [], '2026-05');
+
+    // Patrimônio e custo sobem de R$ 100 para R$ 150. A cotação permanece em R$ 10.
+    assert.equal(before.totalMarketValue, 100);
+    assert.equal(after.totalMarketValue, 150);
+    assert.equal(after.totalInvested, 150);
+    assert.equal(before.totalProfitLoss, 0);
+    assert.equal(after.totalProfitLoss, 0);
+    assert.equal(after.totalReturnPct, 0);
   });
 });
 
@@ -482,3 +599,251 @@ describe('7. Testes ALT-415 (Recorrência, Parcelamento em Centavos e Calculador
 
 
 
+
+describe('Rentabilidade e orçamento das sugestões de aporte', () => {
+  it('mantém custo e rentabilidade com compras de quantidade zero ou inválida', () => {
+    const buy: PortfolioTransaction = {
+      id: 'buy', ticker: 'ITSA4', type: 'compra', quantity: 2,
+      unitPrice: 10, costs: 0, date: '2026-05-01',
+    };
+    for (const quantity of [0, -1, NaN, Infinity]) {
+      const invalidBuy = { ...buy, id: 'invalid', quantity, unitPrice: 500 };
+      const summary = computePortfolioSummary([{ ...ITSA4, price: 8 }], [buy, invalidBuy], [], '2026-05');
+
+      // R$ 16 de mercado − R$ 20 de custo = −R$ 4 (−20%).
+      assert.equal(summary.totalInvested, 20);
+      assert.equal(summary.totalProfitLoss, -4);
+      assert.equal(summary.totalReturnPct, -20);
+    }
+
+    const empty = computePortfolioSummary([ITSA4], [{ ...buy, quantity: 0 }], [], '2026-05');
+    assert.equal(empty.totalMarketValue, 0);
+    assert.equal(empty.totalProfitLoss, 0);
+    assert.equal(empty.totalReturnPct, 0);
+  });
+
+  const score = (cash: number) => scoreAssetsForAporte(
+    [{ ...ITSA4, price: 3.33 }, { ...WEGE3, price: 5.01 }], [], [],
+    INITIAL_STATE.prioritizationWeights, DEFAULT_VALUATION, cash, 8
+  );
+
+  it('sugere zero unidades quando o aporte é zero ou inválido', () => {
+    for (const cash of [0, -1, NaN, Infinity]) {
+      const { candidates } = score(cash);
+      assert.equal(candidates.length, 2);
+      for (const candidate of candidates) {
+        assert.equal(candidate.suggestedShares, 0);
+        assert.equal(candidate.suggestedAmount, 0);
+      }
+    }
+  });
+
+  it('mantém em caixa a sobra de cada alternativa de compra de unidades inteiras', () => {
+    const { candidates } = score(10);
+    const itsa = candidates.find((candidate) => candidate.asset.ticker === 'ITSA4');
+    const wege = candidates.find((candidate) => candidate.asset.ticker === 'WEGE3');
+    assert.ok(itsa && wege);
+
+    // Alternativa ITSA4: 3 × R$ 3,33 = R$ 9,99, sobra R$ 0,01.
+    assert.equal(itsa.suggestedShares, 3);
+    assert.ok(itsa.suggestedAmount <= 10);
+    assert.equal(Math.round((10 - itsa.suggestedAmount) * 100), 1);
+
+    // Alternativa WEGE3: 1 × R$ 5,01, sobra R$ 4,99.
+    assert.equal(wege.suggestedShares, 1);
+    assert.ok(wege.suggestedAmount <= 10);
+    assert.equal(Math.round((10 - wege.suggestedAmount) * 100), 499);
+  });
+});
+
+it('sugere três unidades de R$ 0,10 com R$ 0,30 e preserva caixa abaixo do próximo centavo', () => {
+  const score = (cash: number) => scoreAssetsForAporte(
+    [{ ...ITSA4, price: 0.1 }], [], [], INITIAL_STATE.prioritizationWeights,
+    DEFAULT_VALUATION, cash, 8
+  ).candidates[0];
+
+  assert.equal(score(0.3).suggestedShares, 3);
+  assert.equal(score(0.3).suggestedAmount, 0.3);
+  assert.equal(score(0.299).suggestedShares, 2);
+  assert.equal(score(0.299).suggestedAmount, 0.2);
+});
+
+describe('Simulação de juros compostos', () => {
+  // A taxa efetiva de 12,682503013196978% ao ano equivale a 1% ao mês.
+  const annualRate = 12.682503013196978;
+
+  it('converte a taxa efetiva anual e capitaliza o saldo em 12 meses', () => {
+    const result = calcCompoundInterest(1000, 100, annualRate, 1);
+
+    // R$ 1.000 capitalizados por 12 meses, mais 12 aportes no fim do mês:
+    // 1000 × 1,01¹² + 100 × (1 + 1,01 + ... + 1,01¹¹) = R$ 2.395,075331...
+    assertApprox(result.finalBalance, 2395.07533145, 1e-6);
+    assert.equal(result.totalInvested, 2200);
+    assertApprox(result.totalInterest, 195.07533145, 1e-6);
+  });
+
+  it('capitaliza aportes diferentes no começo e no fim de cada mês', () => {
+    const end = calcCompoundInterest(0, [100, 200], annualRate, 1);
+    const start = calcCompoundInterest(0, [100, 200], annualRate, 1, 'inicio');
+
+    // Fim: 100 × 1,01¹¹ + 200 × 1,01¹⁰. Início: cada aporte rende um mês a mais.
+    // Do terceiro ao décimo segundo mês, o aporte é zero.
+    assertApprox(end.finalBalance, 332.49125975, 1e-6);
+    assertApprox(start.finalBalance, 335.81617235, 1e-6);
+    assert.equal(end.totalInvested, 300);
+    assert.equal(start.totalInvested, 300);
+    assertApprox(end.totalInterest, 32.49125975, 1e-6);
+    assertApprox(start.totalInterest, 35.81617235, 1e-6);
+  });
+});
+
+describe('Saldo mensal e consumo por categoria', () => {
+  const state: typeof INITIAL_STATE = {
+    ...INITIAL_STATE,
+    payslip: { ...INITIAL_STATE.payslip, referenceMonth: '2026-05', netSalary: 100, benefits: NaN, otherIncome: -4 },
+    transactions: [
+      { id: 'rent', title: 'Aluguel', type: 'despesa', category: 'Moradia', date: '2026-05-01', amount: 30.1, paid: true, recurring: true },
+      { id: 'food', title: 'Mercado', type: 'despesa', category: 'Alimentação', date: '2026-05-02', amount: 10.2, paid: false, recurring: false },
+      { id: 'food2', title: 'Feira', type: 'despesa', category: 'Alimentação', date: '2026-05-03', amount: 0.1, paid: true, recurring: false },
+      { id: 'income', title: 'Extra', type: 'receita', category: 'Outros', date: '2026-05-03', amount: 5.05, paid: true, recurring: false },
+      { id: 'aporte', title: 'Aporte', type: 'aporte', category: 'Investimentos', date: '2026-05-04', amount: 2.02, paid: true, recurring: false },
+      { id: 'other', title: 'Outro mês', type: 'despesa', category: 'Moradia', date: '2026-06-01', amount: 200, paid: true, recurring: false },
+    ],
+  };
+  const invalidAmounts = [-2, NaN, Infinity].map((amount, index) => ({
+    ...state.transactions[0], id: `invalid-${index}`, amount,
+  }));
+
+  it('calcula saldos previsto e realizado, neutraliza valores inválidos e exibe centavos', () => {
+    const summary = computeMonthlyCashflow({ ...state, transactions: [...state.transactions, ...invalidAmounts] }, '2026-05');
+
+    // Previsto: 105,05 − 40,40 − 2,02 = 62,63. Realizado: 105,05 − 30,20 − 2,02 = 72,83.
+    assertApprox(summary.expensesPlanned, 40.4, 1e-6);
+    assertApprox(summary.expensesRealized, 30.2, 1e-6);
+    assert.equal(formatBRL(summary.projectedBalance).replace(/\s+/g, ' '), 'R$ 62,63');
+    assert.equal(formatBRL(summary.realizedMovement).replace(/\s+/g, ' '), 'R$ 72,83');
+  });
+
+  it('agrupa despesas válidas em centavos e respeita o filtro de recorrência', () => {
+    const transactions = [...state.transactions, ...invalidAmounts];
+    const categories = ['Moradia', 'Alimentação'] as const;
+    const all = computeBudgetCategoryBreakdown(transactions, state.budget.categoryLimits, categories, '2026-05', 'despesa', 'todas');
+    const fixed = computeBudgetCategoryBreakdown(transactions, state.budget.categoryLimits, categories, '2026-05', 'despesa', 'fixas');
+
+    // Moradia: R$ 30,10. Alimentação: R$ 10,20 + R$ 0,10 = R$ 10,30.
+    assert.deepEqual(all.map(({ category, spent }) => [category, formatBRL(spent).replace(/\s+/g, ' ')]), [
+      ['Moradia', 'R$ 30,10'],
+      ['Alimentação', 'R$ 10,30'],
+    ]);
+    assertApprox(all[0].sharePct, 74.5049505, 1e-6); // 30,10 ÷ 40,40 × 100
+    assert.deepEqual(fixed.filter(({ spent }) => spent > 0).map(({ category }) => category), ['Moradia']);
+  });
+});
+
+describe('Backup financeiro do Nilo', () => {
+  it('restaura operações e orçamento no formato versionado e aceita a exportação legada', () => {
+    const date = '2026-05-10T12:00:00.000Z';
+    const result = parseBackup(serializeBackup(INITIAL_STATE, date));
+    assert.equal(result.exportedAt, date);
+    assert.deepEqual(result.state.transactions, INITIAL_STATE.transactions);
+    assert.deepEqual(result.state.portfolioTransactions, INITIAL_STATE.portfolioTransactions);
+    assert.deepEqual(result.state.budget, INITIAL_STATE.budget);
+    assert.deepEqual(parseBackup(JSON.stringify(INITIAL_STATE)).state.assets, result.state.assets);
+  });
+
+  it('rejeita JSON corrompido, versão desconhecida e lançamentos inválidos', () => {
+    assert.throws(() => parseBackup('{'), SyntaxError);
+    assert.throws(() => parseBackup('{"format":"nilo-backup","version":99}'), /incompatível/);
+    const state = { ...INITIAL_STATE, transactions: [{ ...INITIAL_STATE.transactions[0], amount: -2 }] };
+    assert.throws(() => parseBackup(serializeBackup(state, '2026-05-10')), /dados inválidos/);
+  });
+
+  it('gera CSV de centavos em pt-BR e trata a descrição como texto', () => {
+    const csv = exportTransactionsCsv([{ ...INITIAL_STATE.transactions[0], title: '=1+1', amount: 12.34 }]);
+    assert.ok(csv.startsWith('\uFEFFData;'));
+    assert.ok(csv.includes('"\'=1+1"'));
+    assert.ok(csv.includes('"12,34"'));
+  });
+});
+
+it('separa pago e previsto e soma despesas numa semana entre dois meses', () => {
+  const week = getBudgetWeek('2026-05-01');
+  assert.deepEqual(week, { from: '2026-04-27', through: '2026-05-03' });
+  const entry = { ...INITIAL_STATE.transactions[0], type: 'despesa' as const, category: 'Alimentação' as const };
+  const totals = sumCategorySpending([
+    { ...entry, date: '2026-04-30', amount: 750, paid: true },
+    { ...entry, date: '2026-05-01', amount: 100, paid: false },
+    { ...entry, date: '2026-05-01', amount: NaN, paid: true },
+    { ...entry, date: '2026-05-04', amount: 999, paid: true },
+  ], week.from, week.through);
+  assert.deepEqual(totals.get('Alimentação'), { paidCents: 75000, plannedCents: 85000 });
+});
+
+it('gera uma conta fixa no último dia de fevereiro e respeita baixas e exclusões', () => {
+  const state = { ...INITIAL_STATE, transactions: [], fixedBills: [
+    { id: 'aluguel', title: 'Aluguel', category: 'Moradia' as const, amount: 100, dueDay: 31, startsOn: '2026-01-01', active: true },
+  ] };
+  const [bill] = fixedBillEntries(state, '2026-02');
+  assert.equal(bill.date, '2026-02-28');
+  assert.equal(bill.id, 'fixed_bill:aluguel:2026-02');
+  assert.equal(bill.paid, false);
+  const paid = { ...bill, paid: true, amount: 112 };
+  assert.deepEqual(fixedBillEntries({ ...state, transactions: [paid] }, '2026-02'), []);
+  assert.deepEqual(fixedBillEntries({ ...state, skippedFixedBills: [bill.id] }, '2026-02'), []);
+  assert.equal(fixedBillEntries(state, '2026-03')[0].date, '2026-03-31');
+});
+
+it('aloca o novo aporte apenas em classes abaixo da meta e mantém os centavos restantes em caixa', () => {
+  const tx: PortfolioTransaction = { id: 'a', ticker: 'ITSA4', quantity: 100, unitPrice: 10, costs: 0, date: '2026-05-01', type: 'compra' };
+  const quoted = [{ ...ITSA4, price: 10 }];
+  const positions = computePortfolioSummary(quoted, [tx], [], '2026-05').positions;
+  const result = planAllocation(positions, [50, 30, 20, 0], 1000.01);
+  assert.deepEqual(result.groups.map(({ suggestion }) => suggestion), [0, 600, 400, 0]);
+  assert.equal(result.remaining, 0.01);
+  assert.equal(planAllocation(positions, [50, 30, 30, 0], 1000).valid, false);
+  assert.equal(planAllocation(computePortfolioSummary([], [tx], [], '2026-05').positions, [50, 30, 20, 0], 1000).remaining, 1000);
+});
+
+it('dispara alerta uma vez e descarta cotação anterior, desatualizada ou de outro dia', () => {
+  const alert = { id: '1', ticker: 'ITSA4', metric: 'price' as const, direction: 'above' as const, target: 10, active: true, startedAt: '2026-05-11 11:00' };
+  const daily = { ...alert, id: '2', metric: 'daily' as const, direction: 'below' as const, target: -2 };
+  const quote = { price: 10.01, dayChangePct: -3, updatedAt: '2026-05-11 11:15', stale: false };
+  const decide = (updatedAt: string, stale: boolean) =>
+    triggerPriceAlerts([alert], { ITSA4: { ...quote, updatedAt, stale } }, '2026-05-11')[0];
+  assert.equal(decide('2026-05-11 10:59', false), alert);
+  assert.equal(decide('2026-05-10 18:00', false), alert);
+  assert.equal(decide(quote.updatedAt, true), alert);
+  const triggered = triggerPriceAlerts([alert, daily], { ITSA4: quote }, '2026-05-11');
+  assert.deepEqual(triggered.map((item) => item.triggerValue), [10.01, -3]);
+  assert.deepEqual(triggerPriceAlerts(triggered, { ITSA4: quote }, '2026-05-11'), triggered);
+});
+
+it('registra uma posição por dia e separa aporte da rentabilidade histórica', () => {
+  const tx: PortfolioTransaction = { id: 'a', ticker: 'ITSA4', quantity: 100, unitPrice: 10, costs: 0, date: '2026-05-11', type: 'compra' };
+  const state = { ...INITIAL_STATE, assets: [{ ...ITSA4, price: 10 }], portfolioTransactions: [tx], dividends: [] };
+  const first = recordDailyPortfolio(state, '2026-05-11', new Set(['ITSA4']));
+  assert.equal(recordDailyPortfolio(first, '2026-05-11', new Set(['ITSA4'])), first);
+  const contribution = { ...tx, id: 'b', date: '2026-05-12', quantity: 20 };
+  const updated = { ...first, portfolioTransactions: [tx, contribution] };
+  assert.equal(recordDailyPortfolio(updated, '2026-05-12', new Set()), updated);
+  const second = recordDailyPortfolio(updated, '2026-05-12', new Set(['ITSA4']));
+  const history = getPortfolioHistory(second.portfolioDailyHistory ?? [], 30);
+  assert.deepEqual(history.map(({ marketValue, returnPct }) => [marketValue, returnPct]), [[1000, 0], [1200, 0]]);
+});
+
+it('compõe o CDI diário e calcula Ibovespa com os últimos fechamentos do período', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.startsWith('https://api.bcb.gov.br/')) return Response.json([{ valor: '0.05' }, { valor: '0.05' }]);
+    if (url.startsWith('https://query1.finance.yahoo.com/')) return new Response(null, { status: 429 });
+    assert.ok(url.startsWith('https://query2.finance.yahoo.com/'));
+    return Response.json({ chart: { result: [{
+      timestamp: [Date.parse('2026-05-11') / 1000, Date.parse('2026-05-13') / 1000],
+      indicators: { quote: [{ close: [100000, 101000] }] },
+    }] } });
+  });
+  const result = await fetchMarketBenchmarks('2026-05-11', '2026-05-13');
+  assert.ok(result);
+  assertApprox(result.cdiPct!, 0.100025, 1e-8); // 1,0005² − 1
+  assertApprox(result.ibovespaPct!, 1, 1e-8); // 101.000 ÷ 100.000 − 1
+  assert.equal(await fetchMarketBenchmarks('2026-02-30', '2026-05-13'), null);
+});

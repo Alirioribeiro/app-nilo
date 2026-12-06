@@ -35,8 +35,5 @@ jobs:
       - name: Verificar TypeScript
         run: npm run lint
 
-      - name: Executar testes
-        run: npm test
-
-      - name: Compilar aplicativo
+      - name: Executar testes e compilar aplicativo
         run: npm run build

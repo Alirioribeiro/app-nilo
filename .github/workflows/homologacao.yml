@@ -44,9 +44,9 @@ jobs:
       - name: Instalação reproduzível
         run: npm ci
       - run: npm run lint
-      - run: npm test
       - run: node scripts/test-avatar-assets.mjs
-      - run: npm run build
+      - name: Executar testes e compilar aplicativo
+        run: npm run build
       - run: npm run db:push
       - run: npm run test:db
       - name: Ferramentas de homologação isoladas

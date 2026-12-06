@@ -1,3 +1,8 @@
+import { recordDailyPortfolio } from './utils/portfolioHistory';
+import { triggerPriceAlerts } from './utils/investmentPlans';
+import { fixedBillEntries, FIXED_BILL_PREFIX } from './utils/fixedBills';
+import type { FixedBill } from './types/nilo';
+import { downloadDataFile, parseBackup, serializeBackup } from './utils/backup';
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, RefreshCw } from 'lucide-react';
 import { FEATURES } from './config/features';
@@ -32,7 +37,7 @@ import {
   Transaction,
   ValuationSettings,
 } from './types/nilo';
-import { computePortfolioSummary, getLevelInfo, validateBackupState } from './utils/finance';
+import { computePortfolioSummary, getLevelInfo } from './utils/finance';
 import { validateState } from './utils/stateValidation';
 import {
   AuthSession,
@@ -247,8 +252,16 @@ function NiloAppShell() {
     syncInflightRef.current = true;
     try {
       if (forceFetch || meta.version === null || !meta.pending) {
+        const stateBeforeFetch = stateRef.current;
         const fetchRes = await fetchCloudState();
         if (activeUidRef.current !== uid) return;
+        // Uma edição pode ter ocorrido enquanto a consulta à nuvem estava em andamento.
+        const latestMeta = loadSyncMeta(uid);
+        meta = { ...latestMeta, pending: latestMeta.pending || stateRef.current !== stateBeforeFetch };
+        if (meta.conflict) {
+          setSyncStatusMessage('Conflito: alterações locais preservadas.');
+          return;
+        }
         if (!fetchRes.ok || !fetchRes.data) {
           setSyncStatusMessage(
             fetchRes.reason === 'offline'
@@ -433,13 +446,11 @@ function NiloAppShell() {
     const isInitialMount = !hasMountedRef.current;
     hasMountedRef.current = true;
 
-    const timer = window.setTimeout(() => {
-      saveUserState(uid, state);
-    }, 300);
+    saveUserState(uid, state);
 
     if (skipDirtyRef.current) {
       skipDirtyRef.current = false;
-      return () => window.clearTimeout(timer);
+      return;
     }
 
     if (!isInitialMount && isRealFirebaseUser && CLOUD_ENABLED) {
@@ -455,13 +466,8 @@ function NiloAppShell() {
         void runCloudSync(uid);
       }, 900);
 
-      return () => {
-        window.clearTimeout(timer);
-        window.clearTimeout(syncTimer);
-      };
+      return () => window.clearTimeout(syncTimer);
     }
-
-    return () => window.clearTimeout(timer);
   }, [activeUid, state, isRealFirebaseUser, runCloudSync]);
 
   // Flush imediato ao ocultar/fechar página + retry automático ao voltar online
@@ -508,8 +514,17 @@ function NiloAppShell() {
     try {
       const result = await fetchQuotesWithCache(b3Tickers);
       if (result.quotes && Object.keys(result.quotes).length > 0) {
-        skipDirtyRef.current = true;
-        setState((prev) => applyQuotesMapToState(prev, result.quotes));
+        setState((prev) => {
+          const updated = applyQuotesMapToState(prev, result.quotes);
+          const alerts = prev.priceAlerts ?? [];
+          if (!result.freshQuotes || !result.fetchedAt) return updated;
+          const date = result.fetchedAt.slice(0, 10);
+          const next = triggerPriceAlerts(alerts, result.freshQuotes, date);
+          const withAlerts = next.some((alert, index) => alert !== alerts[index]) ? { ...updated, priceAlerts: next } : updated;
+          const fresh = new Set(Object.entries(result.freshQuotes).filter(([, quote]) =>
+            !quote.stale && quote.updatedAt.startsWith(date + ' ')).map(([ticker]) => ticker));
+          return recordDailyPortfolio(withAlerts, date, fresh);
+        });
       }
       if (result.fetchedAt) {
         setLastQuotesSyncAt(result.fetchedAt);
@@ -709,6 +724,22 @@ function NiloAppShell() {
     return { canBack: false, title: undefined, goBack: () => {} };
   })();
 
+  const fixedBillMonth = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date()).slice(0, 7);
+  useEffect(() => {
+    const entries = fixedBillEntries(state, fixedBillMonth);
+    if (entries.length === 0) return;
+    setState((current) => {
+      const missing = fixedBillEntries(current, fixedBillMonth);
+      return missing.length ? { ...current, transactions: [...missing, ...current.transactions] } : current;
+    });
+  }, [state, fixedBillMonth]);
+
+  const handleSaveFixedBill = (bill: FixedBill) => {
+    setState((current) => ({ ...current, fixedBills: [
+      ...(current.fixedBills ?? []).filter(({ id }) => id !== bill.id), bill,
+    ] }));
+  };
+
   const handleSavePayslip = (payslip: PayslipData) => {
     setState((prev) => ({ ...prev, payslip }));
   };
@@ -731,6 +762,7 @@ function NiloAppShell() {
     setState((prev) => ({
       ...prev,
       transactions: prev.transactions.filter((item) => item.id !== id),
+      ...(id.startsWith(FIXED_BILL_PREFIX) ? { skippedFixedBills: [...new Set([...(prev.skippedFixedBills ?? []), id])] } : {}),
     }));
   };
 
@@ -1166,34 +1198,31 @@ function NiloAppShell() {
   };
 
   const handleExportBackup = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `nilo-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const exportedAt = new Date().toISOString();
+    downloadDataFile(serializeBackup(state, exportedAt), 'application/json', `nilo-backup-${exportedAt.slice(0, 10)}.json`);
     toast.success('Backup JSON exportado.');
   };
 
   const handleImportBackup = (jsonStr: string): { ok: boolean; message: string } => {
     try {
-      const parsed: unknown = JSON.parse(jsonStr);
-      const validation = validateBackupState(parsed);
-      if (!validation.valid || !validation.state) {
-        return {
-          ok: false,
-          message:
-            validation.error ??
-            'Arquivo JSON inválido ou incompatível com o formato do Nilo.',
-        };
-      }
-      setState({ ...hydrateNiloState(validation.state), theme: 'light' });
-      return { ok: true, message: 'Backup restaurado com sucesso!' };
-    } catch {
-      return { ok: false, message: 'Erro ao ler o arquivo JSON selecionado.' };
+      const { state: restored } = parseBackup(jsonStr);
+      setState((current) => ({
+        ...hydrateNiloState(restored),
+        theme: 'light',
+        profile: {
+          ...restored.profile,
+          email: current.profile.email,
+          lgpdConsentAccepted: current.profile.lgpdConsentAccepted,
+          lgpdConsentDate: current.profile.lgpdConsentDate,
+        },
+      }));
+      return { ok: true, message: 'Backup aplicado neste aparelho.' };
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof SyntaxError ? 'Erro ao ler o arquivo JSON selecionado.'
+          : error instanceof Error ? error.message : 'Arquivo de backup inválido.',
+      };
     }
   };
 
@@ -1403,6 +1432,7 @@ function NiloAppShell() {
                 onDeleteTransaction={handleDeleteTransaction}
                 onRestoreTransaction={handleRestoreTransaction}
                 onUpdateBudget={handleUpdateBudget}
+                onSaveFixedBill={handleSaveFixedBill}
                 onAddGoal={handleAddGoal}
                 onUpdateGoal={handleUpdateGoal}
                 onDeleteGoal={handleDeleteGoal}
@@ -1427,6 +1457,8 @@ function NiloAppShell() {
                 onUpdateValuationSettings={(s: ValuationSettings) =>
                   setState((prev) => ({ ...prev, valuationSettings: s }))
                 }
+                onSaveAllocationTarget={(allocationTarget) => setState((prev) => ({ ...prev, allocationTarget }))}
+                onUpdatePriceAlerts={(update) => setState((prev) => ({ ...prev, priceAlerts: update(prev.priceAlerts ?? []) }))}
                 onUpdateWeights={(w: PrioritizationWeights) =>
                   setState((prev) => ({ ...prev, prioritizationWeights: w }))
                 }
