@@ -1,3 +1,4 @@
+import { addGoalContribution, calculateGoalProgress, undoGoalContribution } from "../src/utils/financialGoals.ts";
 import { getPortfolioHistory, recordDailyPortfolio } from "../src/utils/portfolioHistory.ts";
 import { fetchMarketBenchmarks } from "../src/services/marketBenchmarks.ts";
 import { planAllocation, triggerPriceAlerts } from "../src/utils/investmentPlans.ts";
@@ -846,4 +847,20 @@ it('compõe o CDI diário e calcula Ibovespa com os últimos fechamentos do per�
   assertApprox(result.cdiPct!, 0.100025, 1e-8); // 1,0005² − 1
   assertApprox(result.ibovespaPct!, 1, 1e-8); // 101.000 ÷ 100.000 − 1
   assert.equal(await fetchMarketBenchmarks('2026-02-30', '2026-05-13'), null);
+});
+
+it('recalcula meta, preserva o aporte vinculado e mantém o histórico ao desfazer', () => {
+  const goal = { id: 'travel', name: 'Viagem', targetAmount: 10_000, currentAmount: 0, deadline: '2027-10', monthlyContribution: 1000 };
+  assert.equal(calculateGoalProgress(goal, '2026-12').monthlyRequired, 1000);
+  const contribution = { id: 'once', date: '2026-12-06', amount: 2000 };
+  const next = addGoalContribution(goal, contribution);
+  assert.equal(next.currentAmount / next.targetAmount, 0.2);
+  assert.deepEqual(calculateGoalProgress(next, '2026-12'), { remaining: 8000, monthlyRequired: 800, forecast: '2027-08' });
+  assert.equal(calculateGoalProgress({ ...next, targetAmount: 12_000, deadline: '2027-04' }, '2026-12').monthlyRequired, 2500);
+  assert.equal(addGoalContribution(next, contribution), next);
+  const reversed = undoGoalContribution(next, contribution.id);
+  assert.equal(reversed.currentAmount, 0);
+  assert.deepEqual(reversed.contributions, [{ ...contribution, reversed: true }]);
+  assert.equal(undoGoalContribution(reversed, contribution.id), reversed);
+  assert.equal(addGoalContribution(reversed, contribution), reversed);
 });

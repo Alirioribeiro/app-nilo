@@ -1,3 +1,4 @@
+import { addGoalContribution, undoGoalContribution } from './utils/financialGoals';
 import { recordDailyPortfolio } from './utils/portfolioHistory';
 import { triggerPriceAlerts } from './utils/investmentPlans';
 import { fixedBillEntries, FIXED_BILL_PREFIX } from './utils/fixedBills';
@@ -808,14 +809,27 @@ function NiloAppShell() {
   const handleAddGoal = (goal: Omit<FinancialGoal, 'id'>) => {
     setState((prev) => ({
       ...prev,
-      goals: [...prev.goals, { ...goal, id: `goal_${Date.now()}` }],
+      goals: [...prev.goals, { ...goal, id: crypto.randomUUID() }],
     }));
   };
 
   const handleUpdateGoal = (goal: FinancialGoal) => {
     setState((prev) => ({
       ...prev,
-      goals: prev.goals.map((g) => (g.id === goal.id ? goal : g)),
+      goals: prev.goals.map((g) => g.id === goal.id ? { ...g, targetAmount: goal.targetAmount, deadline: goal.deadline, monthlyContribution: goal.monthlyContribution } : g),
+    }));
+  };
+
+  const handleGoalContribution = (id: string, amount: number, date: string) => {
+    const contribution = { id: crypto.randomUUID(), date, amount };
+    setState((prev) => ({
+      ...prev, goals: prev.goals.map((goal) => goal.id === id ? addGoalContribution(goal, contribution) : goal),
+    }));
+  };
+
+  const handleUndoGoalContribution = (id: string, contributionId: string) => {
+    setState((prev) => ({
+      ...prev, goals: prev.goals.map((goal) => goal.id === id ? undoGoalContribution(goal, contributionId) : goal),
     }));
   };
 
@@ -1435,6 +1449,8 @@ function NiloAppShell() {
                 onSaveFixedBill={handleSaveFixedBill}
                 onAddGoal={handleAddGoal}
                 onUpdateGoal={handleUpdateGoal}
+                onGoalContribution={handleGoalContribution}
+                onUndoGoalContribution={handleUndoGoalContribution}
                 onDeleteGoal={handleDeleteGoal}
               />
             )}
