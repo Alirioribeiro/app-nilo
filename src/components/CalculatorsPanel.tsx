@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BookmarkCheck, Calculator } from 'lucide-react';
 import { useToast } from './ui/Toast';
+import { EquityTaxSimulator } from './EquityTaxSimulator';
 import {
   calcAnnualDividends,
   calcBazinCeilingPrice,
@@ -32,7 +33,8 @@ export type CalculatorId =
   | 'inflacao_real'
   | 'previdencia'
   | 'rebalanceamento'
-  | 'vista_parcelado';
+  | 'vista_parcelado'
+  | 'ir_acoes';
 
 const CALCULATOR_LIST: { id: CalculatorId; label: string }[] = [
   { id: 'juros_compostos', label: 'Juros compostos' },
@@ -48,6 +50,7 @@ const CALCULATOR_LIST: { id: CalculatorId; label: string }[] = [
   { id: 'previdencia', label: 'Previdência privada' },
   { id: 'rebalanceamento', label: 'Rebalanceamento' },
   { id: 'vista_parcelado', label: 'À vista vs Parcelado' },
+  { id: 'ir_acoes', label: 'IR mensal de ações' },
 ];
 
 export const CalculatorsPanel: React.FC<{
@@ -408,6 +411,8 @@ export const CalculatorsPanel: React.FC<{
         );
       }
 
+      case 'ir_acoes':
+        return <EquityTaxSimulator hide={hideValues} />;
       case 'vista_parcelado': {
         const res = calcCashVsInstallments(
           cashPrice,

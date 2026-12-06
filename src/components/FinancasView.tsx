@@ -1,3 +1,4 @@
+import { GoalActivity } from './GoalActivity';
 import { FixedBillsPanel } from './FixedBillsPanel';
 import type { FixedBill } from '../types/nilo';
 import { getBudgetWeek, sumCategorySpending } from '../utils/budgetSpending';
@@ -146,6 +147,8 @@ interface FinancasViewProps {
   onSaveFixedBill: (bill: FixedBill) => void;
   onAddGoal: (g: Omit<FinancialGoal, 'id'>) => void;
   onUpdateGoal: (g: FinancialGoal) => void;
+  onGoalContribution: (id: string, amount: number, date: string) => void;
+  onUndoGoalContribution: (id: string, contributionId: string) => void;
   onDeleteGoal: (id: string) => void;
 }
 
@@ -162,6 +165,8 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
   onSaveFixedBill,
   onAddGoal,
   onUpdateGoal,
+  onGoalContribution,
+  onUndoGoalContribution,
   onDeleteGoal,
 }) => {
   const toast = useToast();
@@ -355,7 +360,8 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
     const target = Math.max(0, Number(goalForm.targetAmount.replace(',', '.')));
     const current = Math.max(0, Number(goalForm.currentAmount.replace(',', '.') || '0'));
     const monthly = Math.max(0, Number(goalForm.monthlyContribution.replace(',', '.') || '0'));
-    if (!goalForm.name.trim() || target <= 0) {
+    if (!goalForm.name.trim() || !Number.isFinite(target) || target <= 0 ||
+        !Number.isFinite(current) || !Number.isFinite(monthly) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(goalForm.deadline)) {
       toast.error('Dados inválidos.', 'Informe o nome e o objetivo financeiro da meta.');
       return;
     }
@@ -1677,29 +1683,6 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => {
-                            const aporteVal = Math.max(50, g.monthlyContribution);
-                            const newAmount = g.currentAmount + aporteVal;
-                            onUpdateGoal({
-                              ...g,
-                              currentAmount: newAmount,
-                            });
-                            if (newAmount >= g.targetAmount) {
-                              toast.success('Meta atingida!', g.name);
-                            } else {
-                              toast.success('Aporte na meta registrado.', g.name);
-                            }
-                          }}
-                          className="nilo-botao min-h-[44px] px-3.5 py-1 rounded-full bg-superficie-suave hover:bg-divisor text-petroleo text-[12px] font-semibold inline-flex items-center gap-1"
-                        >
-                          <Plus size={14} aria-hidden="true" />
-                          <span>
-                            Aportar{' '}
-                            {formatBRL(Math.max(50, g.monthlyContribution), state.hideValues)}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => setGoalToDelete(g)}
                           className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-negativo hover:bg-fundo transition-colors"
                           aria-label={`Excluir ${g.name}`}
@@ -1708,6 +1691,8 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
                         </button>
                       </div>
                     </div>
+                    <GoalActivity goal={g} today={budgetToday} hide={state.hideValues} onEdit={onUpdateGoal}
+                      onAdd={onGoalContribution} onUndo={onUndoGoalContribution} />
                   </div>
                 );
               })}

@@ -1,3 +1,6 @@
+import { estimateMonthlyEquityTax } from "../src/utils/monthlyEquityTax.ts";
+import { validateNewPortfolioOperation } from "../src/utils/finance.ts";
+import { addGoalContribution, calculateGoalProgress, undoGoalContribution } from "../src/utils/financialGoals.ts";
 import { getPortfolioHistory, recordDailyPortfolio } from "../src/utils/portfolioHistory.ts";
 import { fetchMarketBenchmarks } from "../src/services/marketBenchmarks.ts";
 import { planAllocation, triggerPriceAlerts } from "../src/utils/investmentPlans.ts";
@@ -846,4 +849,42 @@ it('compõe o CDI diário e calcula Ibovespa com os últimos fechamentos do per�
   assertApprox(result.cdiPct!, 0.100025, 1e-8); // 1,0005² − 1
   assertApprox(result.ibovespaPct!, 1, 1e-8); // 101.000 ÷ 100.000 − 1
   assert.equal(await fetchMarketBenchmarks('2026-02-30', '2026-05-13'), null);
+});
+
+it('recalcula meta, preserva o aporte vinculado e mantém o histórico ao desfazer', () => {
+  const goal = { id: 'travel', name: 'Viagem', targetAmount: 10_000, currentAmount: 0, deadline: '2027-10', monthlyContribution: 1000 };
+  assert.equal(calculateGoalProgress(goal, '2026-12').monthlyRequired, 1000);
+  const contribution = { id: 'once', date: '2026-12-06', amount: 2000 };
+  const next = addGoalContribution(goal, contribution);
+  assert.equal(next.currentAmount / next.targetAmount, 0.2);
+  assert.deepEqual(calculateGoalProgress(next, '2026-12'), { remaining: 8000, monthlyRequired: 800, forecast: '2027-08' });
+  assert.equal(calculateGoalProgress({ ...next, targetAmount: 12_000, deadline: '2027-04' }, '2026-12').monthlyRequired, 2500);
+  assert.equal(addGoalContribution(next, contribution), next);
+  const reversed = undoGoalContribution(next, contribution.id);
+  assert.equal(reversed.currentAmount, 0);
+  assert.deepEqual(reversed.contributions, [{ ...contribution, reversed: true }]);
+  assert.equal(undoGoalContribution(reversed, contribution.id), reversed);
+  assert.equal(addGoalContribution(reversed, contribution), reversed);
+});
+
+it('estima o IR só sobre o saldo tributável após perdas e IRRF', () => {
+  const input = { saleTotal: 20_000, netResult: 2000, previousLoss: 500, availableWithholding: 10 };
+  assert.equal(estimateMonthlyEquityTax(input)?.estimatedTax, 0);
+  assert.equal(estimateMonthlyEquityTax(input)?.compensatedLoss, 0);
+  const taxable = estimateMonthlyEquityTax({ ...input, saleTotal: 20_000.01 });
+  assert.deepEqual(taxable, { exemptGain: false, compensatedLoss: 500, taxableBase: 1500, usedWithholding: 10, estimatedTax: 215 });
+  assert.equal(estimateMonthlyEquityTax({ ...input, netResult: -200 })?.estimatedTax, 0);
+  assert.equal(estimateMonthlyEquityTax({ ...input, previousLoss: -1 }), null);
+});
+
+it('rejeita operações futuras, datas inválidas, quantidade zero, preço negativo e venda sem posição', () => {
+  const today = '2026-12-06';
+  const operation: PortfolioTransaction = { id: 'test', type: 'compra', date: today, ticker: 'ITSA4', unitPrice: 10, quantity: 10, costs: 0 };
+  assert.equal(validateNewPortfolioOperation(operation, [], today), null);
+  assert.match(validateNewPortfolioOperation({ ...operation, date: '2026-12-07' }, [], today) ?? '', /futuro/);
+  assert.match(validateNewPortfolioOperation({ ...operation, date: '2026-02-30' }, [], today) ?? '', /data válida/);
+  assert.ok(validateNewPortfolioOperation({ ...operation, quantity: 0 }, [], today));
+  assert.ok(validateNewPortfolioOperation({ ...operation, unitPrice: -1 }, [], today));
+  assert.ok(validateNewPortfolioOperation({ ...operation, type: 'venda' }, [], today));
+  assert.equal(validateNewPortfolioOperation({ ...operation, id: 'sell', type: 'venda', quantity: 4 }, [operation], today), null);
 });

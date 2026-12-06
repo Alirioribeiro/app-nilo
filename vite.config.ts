@@ -41,6 +41,7 @@ export default defineConfig(() => {
               ],
               workbox: {
                 globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff,woff2,json}'],
+                globIgnores: ['assets/aistudio/**', 'src/assets/images/**', 'fonts/InterVariable.woff2', 'fonts/InterVariable-Italic.woff2', 'mascote/nilo-minimal-feliz.png', 'mascote/nilo-minimal-conquista.png'],
                 maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
                 navigateFallback: '/index.html',
                 navigateFallbackDenylist: [/^\/api\//],
@@ -52,7 +53,7 @@ export default defineConfig(() => {
                     handler: 'NetworkOnly',
                   },
                   {
-                    urlPattern: /\/assets\/.*/i,
+                    urlPattern: /\/(?:assets|fonts)\/.*/i,
                     handler: 'CacheFirst',
                     options: {
                       cacheName: 'nilo-media-assets',

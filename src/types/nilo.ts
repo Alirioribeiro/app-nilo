@@ -101,6 +101,13 @@ export interface BudgetConfig {
   categoryLimits: Record<ExpenseCategory, number>;
 }
 
+export interface GoalContribution {
+  id: string;
+  date: string;
+  amount: number;
+  reversed?: boolean;
+}
+
 export interface FinancialGoal {
   id: string;
   name: string;
@@ -109,6 +116,7 @@ export interface FinancialGoal {
   deadline: string; // YYYY-MM
   monthlyContribution: number;
   isEmergencyReserve?: boolean;
+  contributions?: GoalContribution[];
 }
 
 export interface OtherAssetItem {

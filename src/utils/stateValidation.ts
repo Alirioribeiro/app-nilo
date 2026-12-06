@@ -35,7 +35,7 @@ const fields: Record<string, Check> = {
  version:v=>v===1, theme:one('light','dark'), hideValues:bool,
  widgets:arr(shape({id:str,label:str,visible:bool})),
  transactions:arr(shape({id:str,title:str,amount:nonneg,type:one('receita','despesa','aporte','reserva'),category:one(...categories),date, dueDate:optional(date),paid:bool,recurring:bool,isSubscription:optional(bool),fixedBillExpectedAmount:optional(nonneg),notes:optional(str)})),
- goals:arr(shape({id:str,name:str,targetAmount:nonneg,currentAmount:nonneg,deadline:str,monthlyContribution:nonneg,isEmergencyReserve:optional(bool)})),
+ goals:arr(shape({id:str,name:str,targetAmount:nonneg,currentAmount:nonneg,deadline:str,monthlyContribution:nonneg,isEmergencyReserve:optional(bool),contributions:optional(arr(shape({id:str,date,amount:positive,reversed:optional(bool)})))})),
  otherAssets:arr(shape({id:str,name:str,category:str,estimatedValue:nonneg,updatedAt:str})),assets:arr(asset),
  portfolioTransactions:arr(shape({id:str,ticker:str,type:one('compra','venda'),quantity:positive,unitPrice:positive,costs:nonneg,date})),
  dividends:arr(shape({id:str,ticker:str,amount:nonneg,date,kind:one('Dividendo','JCP','Rendimento FII')})),

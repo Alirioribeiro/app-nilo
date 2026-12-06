@@ -45,9 +45,8 @@ import {
   formatNumber,
   formatPercent,
   scoreAssetsForAporte,
-  validatePortfolioSellTransactions,
 } from '../utils/finance';
-import { CalculatorsPanel, CalculatorId } from './CalculatorsPanel';
+import type { CalculatorId } from './CalculatorsPanel';
 import { AllocationDonut, NILO_CHART_COLORS, TrendAreaChart } from './Charts';
 import { useOnlineStatus } from './PWAInstallButton';
 import { StrategiesPanel } from './StrategiesPanel';
@@ -56,6 +55,10 @@ import type { B3CatalogEntry } from '../data/b3Catalog';
 import { MARKET_QUOTES_ENABLED, searchB3Catalog } from '../services/cloud';
 import { AvatarPortrait } from './AvatarPortrait';
 import { useToast } from './ui/Toast';
+
+const CalculatorsPanel = React.lazy(() =>
+  import('./CalculatorsPanel').then((module) => ({ default: module.CalculatorsPanel }))
+);
 
 export type InvestirSubTab =
   | 'hub'
@@ -80,7 +83,7 @@ interface InvestirViewProps {
   onTogglePaused: (ticker: string) => void;
   onUpdateAsset: (asset: Asset) => void;
   onAddAsset: (asset: Asset) => void;
-  onAddPortfolioTx: (tx: Omit<PortfolioTransaction, 'id'>) => void;
+  onAddPortfolioTx: (tx: Omit<PortfolioTransaction, 'id'>) => boolean;
   onAddDividend: (d: Omit<DividendRecord, 'id'>) => void;
   onAddSnapshot: (month: string, marketValue: number, invested: number) => void;
   onUpdateValuationSettings: (s: ValuationSettings) => void;
@@ -182,13 +185,13 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
     quantity: '10',
     unitPrice: '',
     costs: '0',
-    date: new Date().toISOString().slice(0, 10),
+    date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date()),
   });
 
   const [divForm, setDivForm] = useState({
     ticker: state.assets[0]?.ticker ?? 'ITSA4',
     amount: '',
-    date: new Date().toISOString().slice(0, 10),
+    date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date()),
     kind: 'Dividendo' as DividendRecord['kind'],
   });
 
@@ -2032,15 +2035,15 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                           ? Math.max(0.01, Number((availableCash / c.asset.price).toFixed(4)))
                           : 1;
                       setSubmittingTicker(c.asset.ticker);
-                      onAddPortfolioTx({
+                      const recorded = onAddPortfolioTx({
                         ticker: c.asset.ticker,
                         type: 'compra',
                         quantity: qty,
                         unitPrice: c.asset.price,
                         costs: 0,
-                        date: new Date().toISOString().slice(0, 10),
+                        date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date()),
                       });
-                      toast.success(
+                      if (recorded) toast.success(
                         'Aporte registrado.',
                         `${qty} un. de ${c.asset.ticker} a ${formatBRL(c.asset.price, state.hideValues)}`
                       );
@@ -2240,36 +2243,10 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                       state.assets.find((a) => a.ticker === ptxForm.ticker)?.price ||
                       0
                   );
-                  const costs = Math.max(0, Number(String(ptxForm.costs).replace(',', '.')) || 0);
-                  if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitPrice) || unitPrice <= 0) {
-                    toast.error('Dados inválidos.', 'Informe quantidade e preço unitário positivos.');
-                    return;
-                  }
-                  const candidateTx: PortfolioTransaction = {
-                    id: 'validate_tmp',
-                    ticker: ptxForm.ticker,
-                    type: ptxForm.type,
-                    quantity: qty,
-                    unitPrice,
-                    costs,
-                    date: ptxForm.date,
-                  };
-                  if (ptxForm.type === 'venda') {
-                    const validation = validatePortfolioSellTransactions([
-                      ...state.portfolioTransactions,
-                      candidateTx,
-                    ]);
-                    if (!validation.valid) {
-                      toast.error(
-                        'Operação não concluída.',
-                        'A quantidade excede o saldo disponível do ativo.'
-                      );
-                      return;
-                    }
-                  }
+                  const costs = Number(String(ptxForm.costs).replace(',', '.') || 0);
                   setIsSubmittingPtx(true);
                   try {
-                    onAddPortfolioTx({
+                    const recorded = onAddPortfolioTx({
                       ticker: ptxForm.ticker,
                       type: ptxForm.type,
                       quantity: qty,
@@ -2277,6 +2254,7 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
                       costs,
                       date: ptxForm.date,
                     });
+                    if (!recorded) return;
                     toast.success(
                       ptxForm.type === 'compra' ? 'Compra registrada.' : 'Venda registrada.',
                       `${qty} un. de ${ptxForm.ticker}`
@@ -2714,7 +2692,9 @@ export const InvestirView: React.FC<InvestirViewProps> = ({
       )}
 
       {subTab === 'calculadoras' && (
-        <CalculatorsPanel initialCalc={calcTarget} hideValues={state.hideValues} />
+        <React.Suspense fallback={<p role="status" className="p-4 text-sm text-texto-secundario">Carregando simuladores…</p>}>
+          <CalculatorsPanel initialCalc={calcTarget} hideValues={state.hideValues} />
+        </React.Suspense>
       )}
 
       {subTab === 'renda_variavel' && (

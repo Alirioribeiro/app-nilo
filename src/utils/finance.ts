@@ -1125,6 +1125,27 @@ export function runRuleBasedAssistant(query: string, state: NiloAppState): {
   };
 }
 
+export function validateNewPortfolioOperation(
+  transaction: PortfolioTransaction,
+  previous: PortfolioTransaction[],
+  today: string
+): string | null {
+  if (!transaction.ticker.trim() || !isFiniteNum(transaction.quantity) || transaction.quantity <= 0 ||
+      !isFiniteNum(transaction.unitPrice) || transaction.unitPrice <= 0 ||
+      !isFiniteNum(transaction.costs) || transaction.costs < 0) {
+    return 'Informe ativo, quantidade e preço positivos e custos não negativos.';
+  }
+  const date = new Date(transaction.date);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(transaction.date) || !Number.isFinite(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== transaction.date) return 'Informe uma data válida.';
+  if (transaction.date > today) return 'A data da operação não pode estar no futuro.';
+  if (transaction.type === 'venda') {
+    const validation = validatePortfolioSellTransactions([...previous, transaction]);
+    if (!validation.valid) return validation.error ?? 'A venda excede a posição disponível.';
+  }
+  return null;
+}
+
 export function validatePortfolioTransactions(transactions: PortfolioTransaction[]): boolean {
   return validatePortfolioSellTransactions(transactions).valid;
 }
