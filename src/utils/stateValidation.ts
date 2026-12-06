@@ -28,9 +28,11 @@ const nested: Record<string, Record<string, Check>> = {
  notificationPrefs:Object.fromEntries(Object.keys(INITIAL_STATE.notificationPrefs).map(k=>[k,bool])),
 };
 const fields: Record<string, Check> = {
+ fixedBills:optional(arr(shape({id:str,title:str,category:one(...categories),amount:positive,dueDay:v=>num(v)&&Number.isInteger(v)&&(v as number)>=1&&(v as number)<=31,startsOn:date,active:bool,paymentMethod:optional(str),muteReminder:optional(bool)}))),
+ skippedFixedBills:optional(arr(str)),
  version:v=>v===1, theme:one('light','dark'), hideValues:bool,
  widgets:arr(shape({id:str,label:str,visible:bool})),
- transactions:arr(shape({id:str,title:str,amount:nonneg,type:one('receita','despesa','aporte','reserva'),category:one(...categories),date, dueDate:optional(date),paid:bool,recurring:bool,isSubscription:optional(bool),notes:optional(str)})),
+ transactions:arr(shape({id:str,title:str,amount:nonneg,type:one('receita','despesa','aporte','reserva'),category:one(...categories),date, dueDate:optional(date),paid:bool,recurring:bool,isSubscription:optional(bool),fixedBillExpectedAmount:optional(nonneg),notes:optional(str)})),
  goals:arr(shape({id:str,name:str,targetAmount:nonneg,currentAmount:nonneg,deadline:str,monthlyContribution:nonneg,isEmergencyReserve:optional(bool)})),
  otherAssets:arr(shape({id:str,name:str,category:str,estimatedValue:nonneg,updatedAt:str})),assets:arr(asset),
  portfolioTransactions:arr(shape({id:str,ticker:str,type:one('compra','venda'),quantity:positive,unitPrice:positive,costs:nonneg,date})),

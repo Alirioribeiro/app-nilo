@@ -1,3 +1,4 @@
+import { fixedBillEntries } from "../src/utils/fixedBills.ts";
 import { getBudgetWeek, sumCategorySpending } from "../src/utils/budgetSpending.ts";
 import { exportTransactionsCsv, parseBackup, serializeBackup } from "../src/utils/backup.ts";
 import { describe, it } from 'node:test';
@@ -773,4 +774,18 @@ it('separa pago e previsto e soma despesas numa semana entre dois meses', () => 
     { ...entry, date: '2026-05-04', amount: 999, paid: true },
   ], week.from, week.through);
   assert.deepEqual(totals.get('Alimentação'), { paidCents: 75000, plannedCents: 85000 });
+});
+
+it('gera uma conta fixa no último dia de fevereiro e respeita baixas e exclusões', () => {
+  const state = { ...INITIAL_STATE, transactions: [], fixedBills: [
+    { id: 'aluguel', title: 'Aluguel', category: 'Moradia' as const, amount: 100, dueDay: 31, startsOn: '2026-01-01', active: true },
+  ] };
+  const [bill] = fixedBillEntries(state, '2026-02');
+  assert.equal(bill.date, '2026-02-28');
+  assert.equal(bill.id, 'fixed_bill:aluguel:2026-02');
+  assert.equal(bill.paid, false);
+  const paid = { ...bill, paid: true, amount: 112 };
+  assert.deepEqual(fixedBillEntries({ ...state, transactions: [paid] }, '2026-02'), []);
+  assert.deepEqual(fixedBillEntries({ ...state, skippedFixedBills: [bill.id] }, '2026-02'), []);
+  assert.equal(fixedBillEntries(state, '2026-03')[0].date, '2026-03-31');
 });

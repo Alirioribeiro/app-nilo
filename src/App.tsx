@@ -1,3 +1,5 @@
+import { fixedBillEntries, FIXED_BILL_PREFIX } from './utils/fixedBills';
+import type { FixedBill } from './types/nilo';
 import { downloadDataFile, parseBackup, serializeBackup } from './utils/backup';
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, RefreshCw } from 'lucide-react';
@@ -711,6 +713,22 @@ function NiloAppShell() {
     return { canBack: false, title: undefined, goBack: () => {} };
   })();
 
+  const fixedBillMonth = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date()).slice(0, 7);
+  useEffect(() => {
+    const entries = fixedBillEntries(state, fixedBillMonth);
+    if (entries.length === 0) return;
+    setState((current) => {
+      const missing = fixedBillEntries(current, fixedBillMonth);
+      return missing.length ? { ...current, transactions: [...missing, ...current.transactions] } : current;
+    });
+  }, [state, fixedBillMonth]);
+
+  const handleSaveFixedBill = (bill: FixedBill) => {
+    setState((current) => ({ ...current, fixedBills: [
+      ...(current.fixedBills ?? []).filter(({ id }) => id !== bill.id), bill,
+    ] }));
+  };
+
   const handleSavePayslip = (payslip: PayslipData) => {
     setState((prev) => ({ ...prev, payslip }));
   };
@@ -733,6 +751,7 @@ function NiloAppShell() {
     setState((prev) => ({
       ...prev,
       transactions: prev.transactions.filter((item) => item.id !== id),
+      ...(id.startsWith(FIXED_BILL_PREFIX) ? { skippedFixedBills: [...new Set([...(prev.skippedFixedBills ?? []), id])] } : {}),
     }));
   };
 
@@ -1402,6 +1421,7 @@ function NiloAppShell() {
                 onDeleteTransaction={handleDeleteTransaction}
                 onRestoreTransaction={handleRestoreTransaction}
                 onUpdateBudget={handleUpdateBudget}
+                onSaveFixedBill={handleSaveFixedBill}
                 onAddGoal={handleAddGoal}
                 onUpdateGoal={handleUpdateGoal}
                 onDeleteGoal={handleDeleteGoal}

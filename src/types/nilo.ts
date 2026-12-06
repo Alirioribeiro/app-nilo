@@ -91,6 +91,7 @@ export interface Transaction {
   paid: boolean;
   recurring: boolean;
   isSubscription?: boolean;
+  fixedBillExpectedAmount?: number;
   notes?: string;
 }
 
@@ -335,6 +336,18 @@ export interface GamificationState {
   history: { id: string; label: string; xp: number; coins: number; date: string }[];
 }
 
+export interface FixedBill {
+  id: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  dueDay: number;
+  startsOn: string;
+  active: boolean;
+  paymentMethod?: string;
+  muteReminder?: boolean;
+}
+
 export interface NiloAppState {
   version: number;
   theme: ThemeMode;
@@ -343,6 +356,8 @@ export interface NiloAppState {
   widgets: DashboardWidgetConfig[];
   payslip: PayslipData;
   transactions: Transaction[];
+  fixedBills?: FixedBill[];
+  skippedFixedBills?: string[];
   budget: BudgetConfig;
   goals: FinancialGoal[];
   otherAssets: OtherAssetItem[];

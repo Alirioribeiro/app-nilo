@@ -1,3 +1,5 @@
+import { FixedBillsPanel } from './FixedBillsPanel';
+import type { FixedBill } from '../types/nilo';
 import { getBudgetWeek, sumCategorySpending } from '../utils/budgetSpending';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -141,6 +143,7 @@ interface FinancasViewProps {
   onDeleteTransaction: (id: string) => void;
   onRestoreTransaction?: (tx: Transaction) => void;
   onUpdateBudget: (b: BudgetConfig) => void;
+  onSaveFixedBill: (bill: FixedBill) => void;
   onAddGoal: (g: Omit<FinancialGoal, 'id'>) => void;
   onUpdateGoal: (g: FinancialGoal) => void;
   onDeleteGoal: (id: string) => void;
@@ -156,6 +159,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
   onDeleteTransaction,
   onRestoreTransaction,
   onUpdateBudget,
+  onSaveFixedBill,
   onAddGoal,
   onUpdateGoal,
   onDeleteGoal,
@@ -1458,6 +1462,7 @@ export const FinancasView: React.FC<FinancasViewProps> = ({
             </label>
           </div>
 
+          <FixedBillsPanel state={state} categories={CATEGORIES} today={budgetToday} onSave={onSaveFixedBill} onPayment={onUpdateTransaction} onPause={(bill) => onSaveFixedBill({ ...bill, active: !bill.active })} />
           <section className="nilo-cartao p-4 space-y-2" aria-label="Resumo semanal">
             <h2 className="font-display text-sm font-extrabold text-petroleo">Resumo da semana atual</h2>
             <p className="text-sm text-texto">Pago de {budgetWeek.from.split('-').reverse().join('/')} até hoje: {formatBRL(weeklyTotal / 100, state.hideValues)}</p>
