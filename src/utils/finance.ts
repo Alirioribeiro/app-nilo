@@ -701,22 +701,30 @@ export function calcFisherRealRate(nominalAnnualPct: number, inflationAnnualPct:
 
 export function calcCompoundInterest(
   initialCapital: number,
-  monthlyAporte: number,
+  monthlyAporte: number | readonly number[],
   annualRatePct: number,
-  years: number
+  years: number,
+  aporteTiming: 'inicio' | 'fim' = 'fim'
 ): { finalBalance: number; totalInvested: number; totalInterest: number } {
   const initial = safeNonNeg(initialCapital, 0);
-  const monthly = safeNonNeg(monthlyAporte, 0);
+  const schedule = typeof monthlyAporte === 'number' ? undefined : monthlyAporte;
+  const fixedAporte = safeNonNeg(monthlyAporte, 0);
   const cleanYears = Math.max(1, Math.round(safeNonNeg(years, 1)));
   const cleanRate = Math.max(-99, safeNum(annualRatePct, 0));
   const monthlyRate = Math.pow(1 + cleanRate / 100, 1 / 12) - 1;
   const months = cleanYears * 12;
 
   let bal = initial;
+  let variableContributions = 0;
   for (let i = 0; i < months; i++) {
-    bal = bal * (1 + monthlyRate) + monthly;
+    // A série começa no primeiro mês. Meses omitidos têm aporte zero.
+    const contribution = schedule ? safeNonNeg(schedule[i], 0) : fixedAporte;
+    if (schedule) variableContributions += contribution;
+    bal = aporteTiming === 'inicio'
+      ? (bal + contribution) * (1 + monthlyRate)
+      : bal * (1 + monthlyRate) + contribution;
   }
-  const totalInvested = initial + monthly * months;
+  const totalInvested = initial + (schedule ? variableContributions : fixedAporte * months);
   return {
     finalBalance: bal,
     totalInvested,

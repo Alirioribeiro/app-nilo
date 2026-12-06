@@ -660,3 +660,32 @@ it('sugere três unidades de R$ 0,10 com R$ 0,30 e preserva caixa abaixo do pró
   assert.equal(score(0.299).suggestedShares, 2);
   assert.equal(score(0.299).suggestedAmount, 0.2);
 });
+
+describe('Simulação de juros compostos', () => {
+  // A taxa efetiva de 12,682503013196978% ao ano equivale a 1% ao mês.
+  const annualRate = 12.682503013196978;
+
+  it('converte a taxa efetiva anual e capitaliza o saldo em 12 meses', () => {
+    const result = calcCompoundInterest(1000, 100, annualRate, 1);
+
+    // R$ 1.000 capitalizados por 12 meses, mais 12 aportes no fim do mês:
+    // 1000 × 1,01¹² + 100 × (1 + 1,01 + ... + 1,01¹¹) = R$ 2.395,075331...
+    assertApprox(result.finalBalance, 2395.07533145, 1e-6);
+    assert.equal(result.totalInvested, 2200);
+    assertApprox(result.totalInterest, 195.07533145, 1e-6);
+  });
+
+  it('capitaliza aportes diferentes no começo e no fim de cada mês', () => {
+    const end = calcCompoundInterest(0, [100, 200], annualRate, 1);
+    const start = calcCompoundInterest(0, [100, 200], annualRate, 1, 'inicio');
+
+    // Fim: 100 × 1,01¹¹ + 200 × 1,01¹⁰. Início: cada aporte rende um mês a mais.
+    // Do terceiro ao décimo segundo mês, o aporte é zero.
+    assertApprox(end.finalBalance, 332.49125975, 1e-6);
+    assertApprox(start.finalBalance, 335.81617235, 1e-6);
+    assert.equal(end.totalInvested, 300);
+    assert.equal(start.totalInvested, 300);
+    assertApprox(end.totalInterest, 32.49125975, 1e-6);
+    assertApprox(start.totalInterest, 35.81617235, 1e-6);
+  });
+});
