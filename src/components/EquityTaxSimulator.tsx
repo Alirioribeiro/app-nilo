@@ -31,7 +31,10 @@ export function EquityTaxSimulator({ hide }: { hide: boolean }) {
         <label>Prejuízo anterior compensável (R$)<input className="nilo-input w-full" name="loss" type="number" required step=".01" min="0" /></label>
         <label>IRRF disponível (R$)<input className="nilo-input w-full" name="withholding" type="number" required step=".01" min="0" /></label>
         <label className="flex items-start gap-2 sm:col-span-2"><input type="checkbox" required /> Consolidei o mês e este cenário contém apenas operações comuns com ações à vista.</label>
-        <button className="nilo-botao min-h-[44px] px-3" type="submit">Estimar IR</button>
+        <p id="equity-tax-estimate-notice" className="rounded-lg border border-divisor bg-superficie-suave p-3 text-sm text-texto sm:col-span-2">
+          <strong>Simulação manual.</strong> O Nilo estima o IR com os valores que você informa e não apura o imposto da sua carteira automaticamente.
+        </p>
+        <button aria-describedby="equity-tax-estimate-notice" className="nilo-botao min-h-[44px] px-3" type="submit">Estimar IR</button>
       </form>
       {invalid && <p role="alert" className="text-negativo">Revise os totais de vendas, resultado, prejuízo e IRRF.</p>}
       {result && <div role="status" className="space-y-1 text-sm">
