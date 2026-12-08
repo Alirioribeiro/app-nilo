@@ -8,7 +8,7 @@ async function createAccount(){
  const r=await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-emulator-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:'Nilo-test-password-1',returnSecureToken:true})});
  assert.equal(r.status,200,await r.clone().text());const j=await r.json();return {email,token:j.idToken as string};
 }
-async function api(path:string,token?:string,method='GET',body?:unknown){const r=await fetch(base+path,{method,headers:{...(token?{Authorization:`Bearer ${token}`}:{ }),'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,data:await r.json()};}
+async function api(path:string,token?:string,method='GET',body?:unknown){const r=await fetch(base+path,{method,headers:{...(token?{Authorization:`Bearer ${token}`}:{ }),'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:r.status,cacheControl:r.headers.get('cache-control'),data:await r.json()};}
 const a=await createAccount(),b=await createAccount();const path='/api/me/state';
 try{
  assert.equal((await api(path)).status,401);
@@ -19,6 +19,11 @@ try{
  assert.equal((await api(path,a.token,'PUT',{state:first,version:0})).status,200);
  assert.equal((await api(path,b.token)).data.state,null);
  assert.equal((await api(path,b.token,'PUT',{state:other,version:0})).status,200);
+ const original = await api(path, a.token);
+ assert.equal(original.cacheControl, 'private, no-store');
+ assert.equal((await api(path, a.token, 'PUT', {state: {...first, hideValues: true}})).status, 400);
+ assert.equal((await api(path, a.token, 'PUT', {state: first, version: -1})).status, 400);
+ assert.deepEqual((await api(path, a.token)).data, original.data);
  const changes=[{...first,hideValues:true},{...first,theme:'dark'}];
  const writes=await Promise.all(changes.map(state=>api(path,a.token,'PUT',{state,version:1})));
  assert.deepEqual(writes.map(x=>x.status).sort(),[200,409]);

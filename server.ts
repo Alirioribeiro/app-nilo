@@ -571,6 +571,11 @@ async function startServer() {
     });
   });
 
+  app.use('/api/me/state', (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
+
   app.get('/api/me/state', readLimiter, requireAuth, async (req: AuthenticatedRequest, res) => {
     if (!isSqlConfigured) {
       res.status(503).json({ error: 'Nuvem indisponível' });
@@ -610,11 +615,11 @@ async function startServer() {
         return;
       }
 
-      const rawVersion = body.version ?? body.stateVersion;
-      const clientVersion =
-        typeof rawVersion === 'number' && Number.isInteger(rawVersion) && rawVersion >= 0
-          ? rawVersion
-          : undefined;
+      const clientVersion = body.version ?? body.stateVersion;
+      if (typeof clientVersion !== 'number' || !Number.isSafeInteger(clientVersion) || clientVersion < 0) {
+        res.status(400).json({ error: 'Informe uma versão válida do estado para sincronizar.' });
+        return;
+      }
 
       const saved = await upsertUserStateByUid(
         user.uid,
