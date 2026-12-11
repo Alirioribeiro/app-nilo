@@ -175,14 +175,24 @@ try {
   const corporateCtx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
   try {
     const p=await corporateCtx.newPage();
-    await p.goto(base);
+    // Seed on a same-origin blank document before React mounts, so pagehide cannot overwrite the fixture.
+    const fixtureUrl = new URL('/__nilo_qa_fixture__', base).href;
+    await p.route(fixtureUrl, route => route.fulfill({contentType:'text/html',body:'<!doctype html><title>QA fixture</title>'}));
+    await p.goto(fixtureUrl);
     await p.evaluate(async ()=>{
-      const {saveUserState,createFreshAccountState,GUEST_UID}=await import('/src/services/storage.ts');
+      const {saveUserState,createFreshAccountState,GUEST_UID,loadUserState,readUserStateFromIndexedDB}=await import('/src/services/storage.ts');
       const s=createFreshAccountState('QA','');
       s.portfolioTransactions=[{id:'form-buy',ticker:'ITSA4',type:'compra',quantity:100,unitPrice:10,costs:0,date:'2026-01-01'}];
       saveUserState(GUEST_UID,s);
+      if(loadUserState(GUEST_UID).portfolioTransactions[0]?.id!=='form-buy') throw new Error('Invalid corporate fixture in localStorage');
+      const deadline=Date.now()+5000;
+      while(Date.now()<deadline){
+        if((await readUserStateFromIndexedDB(GUEST_UID))?.portfolioTransactions[0]?.id==='form-buy') return;
+        await new Promise(resolve=>setTimeout(resolve,50));
+      }
+      throw new Error('Corporate fixture not persisted in IndexedDB');
     });
-    await p.reload();
+    await p.goto(base);
     await p.getByRole('navigation',{name:'Navegação inferior'}).getByRole('button',{name:'Investir',exact:true}).click();
     await p.getByRole('tablist',{name:'Seções de Investir'}).getByRole('tab',{name:'Carteira',exact:true}).click();
     await p.getByRole('tablist',{name:'Seções da Carteira'}).getByRole('tab',{name:'ativos',exact:true}).click();
